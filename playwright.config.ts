@@ -50,6 +50,8 @@ export default defineConfig({
       JARVIS_API_URL: `http://127.0.0.1:${API_PORT}`,
       JARVIS_DATA_DIR: DATA_DIR,
       JARVIS_LOG_LEVEL: 'warn',
+      // Claude Code's lock files go here instead of the developer's ~/.claude.
+      CLAUDE_CONFIG_DIR: `${DATA_DIR}/claude`,
     },
   },
 });

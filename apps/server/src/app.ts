@@ -21,6 +21,11 @@ import type { SchemaObjectService } from './services/schema-object.service.js';
 import type { HistoryService } from './services/history.service.js';
 import type { SavedQueryService } from './services/saved-query.service.js';
 import type { OverviewService } from './services/overview.service.js';
+import type { GitService } from './services/git.service.js';
+import type { TerminalService } from './services/terminal.service.js';
+import type { ClaudeIdeBridge } from './ide/claude-ide.js';
+import type { CopilotService } from './copilot/copilot.service.js';
+import type { ChatService } from './chat/chat.service.js';
 
 export interface AppDeps {
   config: Pick<ServerConfig, 'allowedOrigins' | 'env'> &
@@ -38,6 +43,11 @@ export interface AppDeps {
   historyService: HistoryService;
   savedQueryService: SavedQueryService;
   overviewService: OverviewService;
+  gitService: GitService;
+  terminalService?: TerminalService;
+  ideBridge?: ClaudeIdeBridge;
+  copilotService?: CopilotService;
+  chatService?: ChatService;
   startedAt?: number;
   /** Directory of the built web app. When present it is served with an SPA fallback. */
   staticDir?: string;
@@ -61,6 +71,11 @@ export function createApp({
   historyService,
   savedQueryService,
   overviewService,
+  gitService,
+  terminalService,
+  ideBridge,
+  copilotService,
+  chatService,
   startedAt = Date.now(),
   staticDir,
   auth,
@@ -75,14 +90,17 @@ export function createApp({
   // helmet's default CSP upgrades every asset request to https, which leaves the page
   // blank when it is opened over plain http from another machine (e.g. on a LAN).
   const servedOverHttp = publicOrigins.some((origin) => origin.startsWith('http:'));
+  // 'wasm-unsafe-eval' lets the page compile WebAssembly (F.R.I.D.A.Y.'s Java formatter)
+  // without allowing eval() of JavaScript.
+  const scriptSrc = ["'self'", "'wasm-unsafe-eval'"];
   app.use(
     helmet(
       servedOverHttp
         ? {
-            contentSecurityPolicy: { directives: { upgradeInsecureRequests: null } },
+            contentSecurityPolicy: { directives: { upgradeInsecureRequests: null, scriptSrc } },
             strictTransportSecurity: false,
           }
-        : {},
+        : { contentSecurityPolicy: { directives: { scriptSrc } } },
     ),
   );
   app.use(requestId);
@@ -105,6 +123,11 @@ export function createApp({
       historyService,
       savedQueryService,
       overviewService,
+      gitService,
+      terminalService,
+      ideBridge,
+      copilotService,
+      chatService,
       auth,
       loginThrottle,
     }),

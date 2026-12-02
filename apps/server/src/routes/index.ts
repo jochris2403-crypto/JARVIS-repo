@@ -25,6 +25,16 @@ import { createHistoryController } from '../controllers/history.controller.js';
 import { createSavedQueryController } from '../controllers/saved-query.controller.js';
 import { createOverviewController } from '../controllers/overview.controller.js';
 import { createConnectionsRouter } from './connections.routes.js';
+import { createGitRouter } from './git.routes.js';
+import type { GitService } from '../services/git.service.js';
+import type { TerminalService } from '../services/terminal.service.js';
+import { createTerminalRouter } from './terminal.routes.js';
+import { createIdeRouter } from './ide.routes.js';
+import { createCopilotRouter } from './copilot.routes.js';
+import { createChatRouter } from './chat.routes.js';
+import type { ChatService } from '../chat/chat.service.js';
+import type { CopilotService } from '../copilot/copilot.service.js';
+import type { ClaudeIdeBridge } from '../ide/claude-ide.js';
 
 export interface ApiRouterDeps {
   version: string;
@@ -40,6 +50,15 @@ export interface ApiRouterDeps {
   savedQueryService: SavedQueryService;
   overviewService: OverviewService;
   rowChangesService: RowChangesService;
+  gitService: GitService;
+  /** F.R.I.D.A.Y.'s terminal; absent in tests that do not need it. */
+  terminalService?: TerminalService;
+  /** The Claude Code bridge; absent when the terminal is off. */
+  ideBridge?: ClaudeIdeBridge;
+  /** GitHub Copilot; absent when the terminal is off (same exposure rule). */
+  copilotService?: CopilotService;
+  /** Claude chat; absent when the terminal is off (same exposure rule). */
+  chatService?: ChatService;
   /** Present when a login is required. */
   auth?: SessionAuth;
   loginThrottle: LoginThrottle;
@@ -55,6 +74,16 @@ export function createApiRouter(deps: ApiRouterDeps): Router {
   // Everything below requires a session when authentication is enabled.
   router.use(requireSession(deps.auth));
   router.use('/connections', createConnectionsRouter(deps.connectionService));
+  // E.D.I.T.H.: Git repositories on the server machine.
+  router.use('/git', createGitRouter(deps.gitService));
+  // F.R.I.D.A.Y.: shells on the server machine (their I/O is a WebSocket, see terminal-socket).
+  router.use('/terminal', createTerminalRouter(deps.terminalService, deps.gitService));
+  // F.R.I.D.A.Y.: Claude Code's IDE link (its traffic is a WebSocket, see ide-socket).
+  router.use('/ide', createIdeRouter(deps.ideBridge));
+  // F.R.I.D.A.Y.: GitHub Copilot completions through GitHub's language server.
+  router.use('/copilot', createCopilotRouter(deps.copilotService, deps.gitService));
+  // F.R.I.D.A.Y.: the Claude chat panel (its conversation is a WebSocket, see chat-socket).
+  router.use('/chat', createChatRouter(deps.chatService));
 
   const query = createQueryController(deps.queryService);
   router.post('/connections/:id/databases/:database/query/compile', query.compile);

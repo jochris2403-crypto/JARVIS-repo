@@ -17,8 +17,14 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       // The API is same-origin from the browser's point of view; no CORS needed.
-      '/api': { target: API_TARGET },
+      // `ws` carries F.R.I.D.A.Y.'s terminal sockets.
+      '/api': { target: API_TARGET, ws: true },
     },
+  },
+  optimizeDeps: {
+    // These load their WebAssembly with `new URL('x.wasm', import.meta.url)`, which
+    // pre-bundling would break: serve them as they are (Java formatter extension).
+    exclude: ['prettier-plugin-java', 'web-tree-sitter'],
   },
   build: {
     sourcemap: true,

@@ -1,4 +1,6 @@
-# JARVIS — Development Checklist
+# S.T.A.R.K. — Development Checklist
+
+S.T.A.R.K. (Suite of Tools for Analysis, Repositories & Knowledge) hosts modules: **J.A.R.V.I.S.** (MySQL, Phases 1–10) and **E.D.I.T.H.** (Git playground, Phases E1–E9).
 
 Source of truth for requirements: [`PROMPT.md`](./PROMPT.md). Legend: `[x]` done and verified · `[~]` in progress · `[ ]` pending.
 
@@ -135,7 +137,50 @@ Source of truth for requirements: [`PROMPT.md`](./PROMPT.md). Legend: `[x]` done
 - [x] Error boundary for workspaces (a chunk that fails to download offers a reload)
 - [ ] Coverage review; security review of the new write paths; performance pass on very large schemas
 
+## E.D.I.T.H. — Git playground (Every Diff, Index, Tree & History)
+
+Decisions (2026-12-02): suite renamed S.T.A.R.K. (visible name only — `@jarvis/*` packages and `JARVIS_*` env vars stay); repos are local paths on the server machine or cloned from a URL; push/pull use the machine's own git credentials (non-interactive).
+
+- [x] E1 Shell: `MODULES` in shared, module switcher, per-module sidebar/top bar/tabs/palette; JARVIS URLs unchanged, EDITH under `/edith/<view>`; visible rename to S.T.A.R.K.
+- [x] E2 Repo registry (`repos.json`), add by path, clone; git runner (no shell, `-z` formats, per-repo mutex); Status view with click-to-stage, stage/unstage all
+- [x] E3 Diff viewer, hunk staging, discard
+- [x] E4 Commit (amend, identity check)
+- [x] E5 Branches: create, switch, rename, delete, merge
+- [x] E6 Fetch, pull (ff-only / merge / rebase), push (upstream, force-with-lease); long-running jobs with progress and cancel
+- [x] E7 History graph (lanes from parents), commit details
+- [x] E8 Worktrees, stash, tags
+- [x] E9 Cherry-pick, interactive rebase, conflict resolution (continue / skip / abort)
+- [x] E10 Reset tab (soft / mixed / hard) with impact preview, backup branch and typed consent for hard; vertical / horizontal diff layout; pointer cursor on everything clickable
+- [x] E11 Rebase onto a branch (`git rebase [--autostash] <branch>`) from a dialog: Branches header, branch switcher, palette
+
+## F.R.I.D.A.Y. — IDE (Find, Read, Inspect, Develop — All Yours)
+
+Decision (2026-12-02): a separate S.T.A.R.K. module (not a tab in EDITH) that works on EDITH's repositories and shares its operation banner.
+
+- [x] F1 Server: file hash + `expectedHash` save (409 on disk change), list files, rename, delete, `git grep` search
+- [x] F2 Shell: module, routes `/friday/<view>`, shared `RepoGate`; EDITH's conflict resolver and banner link into FRIDAY
+- [x] F3 Editor: tabs, CodeMirror 6 with lazy languages, CRLF/BOM preserved, read-only for binary / non-UTF-8, dirty tracking, disk sync
+- [x] F4 Explorer (create / rename / delete), quick open (⌘⇧R, ⌘P), search in files (Ctrl+H), find / replace (⌘F, ⌘⌥F), go to line (⌘L)
+- [x] F5 Conflicts: list of files and conflicts, F7 navigation, accept current / incoming / both / base, mark resolved
+- [x] F6 Shortcut table for all platforms, listed in Settings; palette commands
+- [x] F7 Conflicts moved to EDITH (`/edith/conflicts`, Alt+2; other EDITH views renumbered); editor reused without tabs; keep ours / take theirs / delete for non-text conflicts
+- [x] F8 Search with surrounding lines and preview tabs; quick open with a file preview; restored tabs load after a reload; untracked folders listed file by file, resizable Changes list
+- [x] F9 Go to symbol (⌘O) and next / previous member (Ctrl+Shift+↓/↑)
+- [x] F10 Extensions view: Java / JSP / Prettier / XML / SQL formatters, format on save, JSP language, bracket colours, indent guides, minimap, word wrap, TODO highlight, colour preview, whitespace, Vim — all disabled by default
+- [x] F11 Terminal: node-pty shells over WebSocket, sessions survive reloads, file:line links, busy indicator and finish toasts, Protocols, run selection, explorer drag, find / zoom / clear; `JARVIS_TERMINAL` exposure rule
+- [x] F12 Movable panels: side panel and terminal dock left / right / bottom (no top), split zones, drag or Move menu, persisted; top-bar search button removed (⌘K palette remains)
+- [x] F13 Terminal key fixes: npm's `EDITOR=vi` (which put zsh in vi mode, breaking Option+⌫ and making Shift+Tab swallow keys) and npm's PATH entries are dropped from the shell; Option / ⌘ line-editing keys sent as shell sequences; top-bar Terminal button
+- [x] F14 Claude Code link: Claude in FRIDAY's terminal connects like it does to VS Code (lock file + WebSocket MCP); open file / selection / @-mention (⌘⌥K) / diff review with Accept / Reject; Claude button; palette commands
+- [x] F15 GitHub Copilot: language server installed on request into the data dir, device-code sign-in, ghost-text completions (Tab / Esc / Alt+\\) as an AI extension
+- [x] F16 Claude chat panel: Claude Agent SDK installed on request, per-installation Anthropic API key (checked, encrypted), streamed replies, tool calls, permission prompts with diffs, model picker, history across reloads, dockable panel (Ctrl+Alt+I), palette commands
+- [x] F17 Accounts menu for Claude and GitHub Copilot; portable zip bundles npm so on-request installs work without Node installed
+
 ## Known issues and limitations
+
+- **FRIDAY / EDITH:** an unignored untracked folder with thousands of files now lists them all in Changes (status uses `-uall`; add it to `.gitignore`). The JSP formatter only re-indents (no line wrapping or attribute reflow). Extension choices are stored per browser, not per server.
+- **Terminal:** unavailable in the Docker image and portable zip (node-pty's native module isn't bundled / no linux-x64 prebuild); the greeting banner is not replayed after a reload; Run selection sends multi-line text without asking; Protocol suggestions read top-level build files only.
+- **Claude Code / Copilot:** `getDiagnostics` returns nothing (FRIDAY has no language servers); a change shown for review cannot be edited before accepting; Copilot shows one suggestion at a time (no cycling, no partial accept) and its sign-in is shared by all JARVIS users of a server; neither works where the terminal is off.
+- **Claude chat:** API keys only (Anthropic does not allow third-party apps to offer claude.ai subscription sign-in; subscribers use Claude Code in the terminal). Conversations live in the server's memory (lost on restart, at most 12); no file / image attachments or @-mentions in the composer yet; subagent activity is not shown; replies are rendered by a small built-in Markdown renderer (no tables, no syntax colouring in code blocks); one key per server, shared by everyone who signs in to it.
 
 - **Relationship diagram:** every line attaches at the middle of a table's left or right edge rather than at the specific column, so several relationships from one table share an anchor point. Lines are not editable in the diagram; foreign keys are created in Table Structure. The React Flow attribution badge is left in place (their terms ask for it without a subscription).
 - **Inferred relationships** are a naming heuristic and can miss or (rarely) suggest links; they are off by default and never treated as constraints.

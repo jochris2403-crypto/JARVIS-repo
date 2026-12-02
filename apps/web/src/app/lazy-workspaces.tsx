@@ -74,3 +74,10 @@ export function preloadWorkspace(id: WorkspaceId): void {
 export function preloadAllWorkspaces(): Promise<unknown> {
   return Promise.all(Object.values(BY_WORKSPACE).map((w) => w.preload()));
 }
+
+export const EdithWorkspace = lazyWorkspace(() =>
+  import('@/features/edith/edith-workspace').then((m) => m.EdithWorkspace),
+);
+export const FridayWorkspace = lazyWorkspace(() =>
+  import('@/features/friday/friday-workspace').then((m) => m.FridayWorkspace),
+);

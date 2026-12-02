@@ -41,12 +41,12 @@ export class WorkspaceErrorBoundary extends Component<Props, State> {
           title={chunk ? 'This workspace could not be loaded' : 'This workspace hit an error'}
           description={
             chunk
-              ? 'Its code did not download — check that the JARVIS server is running, then reload.'
+              ? 'Its code did not download — check that the STARK server is running, then reload.'
               : error.message || 'Something went wrong while showing this workspace.'
           }
           actions={
             <Button onClick={() => window.location.reload()}>
-              <RefreshCw /> Reload JARVIS
+              <RefreshCw /> Reload STARK
             </Button>
           }
         />

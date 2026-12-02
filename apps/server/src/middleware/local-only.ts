@@ -4,6 +4,18 @@ import { AppError } from '../errors/app-error.js';
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+/** Host names the API answers to: loopback, plus those of the public origins. */
+export function allowedHostnames(publicOrigins: readonly string[] = []): Set<string> {
+  const hostnames = new Set(LOOPBACK_HOSTNAMES);
+  for (const origin of publicOrigins) hostnames.add(new URL(origin).hostname.toLowerCase());
+  return hostnames;
+}
+
+/** The host name of a `Host` header, without the port. */
+export function hostnameOf(hostHeader: string | undefined): string {
+  return (hostHeader ?? '').replace(/:\d+$/, '').toLowerCase();
+}
+
 /**
  * Only the local user's browser — or, when deployed, browsers opening one of the
  * configured public origins — may reach the API. This guard defends against two
@@ -21,11 +33,9 @@ export function localOnly(
   publicOrigins: readonly string[] = [],
 ): RequestHandler {
   const origins = new Set(allowedOrigins);
-  const hostnames = new Set(LOOPBACK_HOSTNAMES);
-  for (const origin of publicOrigins) hostnames.add(new URL(origin).hostname.toLowerCase());
+  const hostnames = allowedHostnames(publicOrigins);
   return (req, _res, next) => {
-    const hostHeader = req.headers.host ?? '';
-    const hostname = hostHeader.replace(/:\d+$/, '').toLowerCase();
+    const hostname = hostnameOf(req.headers.host);
     // Platform health checks may address the container by an internal name. The health
     // payload is harmless (name, version, uptime), so it is exempt from the Host check.
     const healthCheck = req.method === 'GET' && req.path === '/api/health';

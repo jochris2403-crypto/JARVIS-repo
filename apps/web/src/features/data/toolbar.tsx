@@ -6,7 +6,17 @@ import {
   type ConditionOperator,
   type TableInfo,
 } from '@jarvis/shared';
-import { Columns3, Download, EyeOff, Filter, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import {
+  Columns3,
+  Download,
+  EyeOff,
+  Filter,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -326,7 +336,7 @@ export function ColumnChooser({
               return (
                 <label
                   key={name}
-                  className="flex h-7 cursor-default items-center gap-2 rounded-md px-2 font-mono text-xs hover:bg-surface-hover has-disabled:opacity-45"
+                  className="flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 font-mono text-xs hover:bg-surface-hover has-disabled:opacity-45"
                 >
                   <Checkbox
                     checked={visible}

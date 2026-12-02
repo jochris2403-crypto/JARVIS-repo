@@ -76,7 +76,7 @@ describe('application shell', () => {
     installFakeApi({ online: false });
     renderApp('/overview');
     expect(await screen.findByText('Server offline')).toBeInTheDocument();
-    expect(screen.getByText('The web app cannot reach the JARVIS API.')).toBeInTheDocument();
+    expect(screen.getByText('The web app cannot reach the STARK API.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Notifications (1 unread)' })).toBeInTheDocument();
   });
 
@@ -100,13 +100,11 @@ describe('application shell', () => {
     const user = userEvent.setup();
     renderApp('/');
     await user.keyboard('{Control>}k{/Control}');
-    const input = await screen.findByPlaceholderText('Search workspaces and commands…');
+    const input = await screen.findByPlaceholderText('Search views and commands…');
     await user.type(input, 'theme light');
     await user.keyboard('{Enter}');
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'));
-    expect(
-      screen.queryByPlaceholderText('Search workspaces and commands…'),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Search views and commands…')).not.toBeInTheDocument();
   });
 
   it('changes preferences on the settings page', async () => {
@@ -116,6 +114,66 @@ describe('application shell', () => {
     expect(document.documentElement.dataset.reducedMotion).toBe('true');
     await user.click(screen.getByRole('radio', { name: 'System' }));
     expect(useUiStore.getState().theme).toBe('system');
+  });
+
+  it('switches to the E.D.I.T.H. module and back', async () => {
+    const user = userEvent.setup();
+    renderApp('/overview');
+    const modules = screen.getByRole('navigation', { name: 'Modules' });
+    await user.click(within(modules).getByRole('link', { name: /EDITH/ }));
+    await waitFor(
+      () => expect(screen.getByText(/Peter, meet your new glasses/)).toBeInTheDocument(),
+      { timeout: 3000 },
+    );
+    const tabs = screen.getByRole('navigation', { name: 'EDITH views' });
+    expect(within(tabs).getByRole('link', { name: 'Changes' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(tabs).getByRole('link', { name: 'Interactive Rebase' })).toBeInTheDocument();
+    expect(within(tabs).getByRole('link', { name: 'Reset' })).toBeInTheDocument();
+    expect(within(tabs).getByRole('link', { name: 'Conflicts' })).toBeInTheDocument();
+    await user.click(within(modules).getByRole('link', { name: /JARVIS/ }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
+  });
+
+  it('redirects /edith to its Changes view', async () => {
+    renderApp('/edith');
+    await waitFor(
+      () => expect(screen.getByText(/Peter, meet your new glasses/)).toBeInTheDocument(),
+      { timeout: 3000 },
+    );
+  });
+
+  it('opens the F.R.I.D.A.Y. IDE from the module switcher', async () => {
+    const user = userEvent.setup();
+    renderApp('/overview');
+    const modules = screen.getByRole('navigation', { name: 'Modules' });
+    await user.click(within(modules).getByRole('link', { name: /FRIDAY/ }));
+    await waitFor(
+      () => expect(screen.getByText(/Boss, there is nothing to work on yet/)).toBeInTheDocument(),
+      { timeout: 3000 },
+    );
+    const tabs = screen.getByRole('navigation', { name: 'FRIDAY views' });
+    expect(within(tabs).getByRole('link', { name: 'Explorer' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(tabs).getByRole('link', { name: 'Search' })).toBeInTheDocument();
+    expect(within(tabs).getByRole('link', { name: 'Extensions' })).toBeInTheDocument();
+    expect(within(tabs).queryByRole('link', { name: 'Conflicts' })).not.toBeInTheDocument();
+  });
+
+  it('lists the F.R.I.D.A.Y. editor shortcuts in settings', () => {
+    renderApp('/settings');
+    const files = screen.getByRole('region', { name: 'Files shortcuts' });
+    expect(within(files).getByText('Open file by name')).toBeInTheDocument();
+    const search = screen.getByRole('region', { name: 'Search shortcuts' });
+    expect(within(search).getByText('Search in all files')).toBeInTheDocument();
+    expect(within(search).getByText('Find in file')).toBeInTheDocument();
+    const navigation = screen.getByRole('region', { name: 'Navigation shortcuts' });
+    expect(within(navigation).getByText('Go to method / class in file')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Conflicts shortcuts' })).toBeInTheDocument();
   });
 
   it('renders a not-found page for unknown routes', () => {

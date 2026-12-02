@@ -499,6 +499,15 @@ export function installFakeApi(
     state.requests.push({ method, path, body });
 
     if (path === '/health') return json(HEALTH);
+    if (path === '/git/info')
+      return json({
+        available: true,
+        version: '2.53.0',
+        userName: 'Tony Stark',
+        userEmail: 'tony@stark.test',
+        homeDir: '/home/tony',
+      });
+    if (path === '/git/repos' && method === 'GET') return json([]);
 
     const { auth } = state;
     const session = () =>

@@ -10,7 +10,7 @@ const STATUS: Record<ApiStatus, { tone: StatusTone; label: string }> = {
   offline: { tone: 'offline', label: 'Server offline' },
 };
 
-/** Bottom bar: live state of the link between the browser and the JARVIS server. */
+/** Bottom bar: live state of the link between the browser and the STARK server. */
 export function StatusBar() {
   const apiStatus = useSystemStore((s) => s.apiStatus);
   const latencyMs = useSystemStore((s) => s.latencyMs);

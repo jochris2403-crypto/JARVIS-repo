@@ -204,7 +204,10 @@ describe('data explorer', () => {
     expect(screen.getByRole('checkbox', { name: 'country' })).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'Hide all columns' })).toBeDisabled();
     await user.keyboard('{Escape}');
-    const headers = () => within(grid()).getAllByRole('columnheader').map((h) => h.textContent);
+    const headers = () =>
+      within(grid())
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent);
     await waitFor(() => expect(headers()).toEqual(['#', 'idint']));
     await user.click(screen.getByRole('button', { name: /Columns/ }));
     await user.click(screen.getByRole('button', { name: 'Show all columns' }));

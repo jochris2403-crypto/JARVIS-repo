@@ -28,8 +28,11 @@ mkdir -p "$STAGE/app/server/dist" "$STAGE/app/web" "$STAGE/runtime" "$CACHE"
 echo "==> Bundling the server into one file"
 # Dependencies (express, mysql2, …) are pure JavaScript, so they are inlined and no
 # node_modules folder is shipped. CommonJS packages inside an ESM bundle need `require`.
+# node-pty (F.R.I.D.A.Y.'s terminal) is a native module that cannot be inlined: it is
+# left out, and the terminal says it is not available in this build.
 npx esbuild apps/server/src/index.ts \
   --bundle --platform=node --format=esm --target=node24 \
+  --external:node-pty \
   --outfile="$STAGE/app/server/dist/index.mjs" \
   --banner:js="import { createRequire as __jarvisRequire } from 'node:module'; const require = __jarvisRequire(import.meta.url);" \
   --log-level=warning
@@ -51,9 +54,11 @@ for target in "${TARGETS[@]}"; do
   fi
   dest="$STAGE/runtime/$target"
   mkdir -p "$dest"
-  # Only the node executable and its licence are needed.
+  # The node executable, its licence, and npm (used to download Copilot and the
+  # Claude agent on request, so the people you give the zip to need no Node install).
   tar -xzf "$CACHE/$archive" -C "$dest" --strip-components=1 \
-    "node-$NODE_VERSION-$target/bin/node" "node-$NODE_VERSION-$target/LICENSE"
+    "node-$NODE_VERSION-$target/bin/node" "node-$NODE_VERSION-$target/LICENSE" \
+    "node-$NODE_VERSION-$target/lib/node_modules/npm"
 done
 
 echo "==> Writing launchers and instructions"

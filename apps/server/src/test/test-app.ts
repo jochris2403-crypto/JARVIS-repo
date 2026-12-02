@@ -7,6 +7,9 @@ import { createServices, type Services } from '../container.js';
 import type { AuthConfig } from '../config/env.js';
 import { silentLogger } from '../lib/logger.js';
 import { SessionAuth } from '../security/session-auth.js';
+import type { TerminalService } from '../services/terminal.service.js';
+import type { CopilotService } from '../copilot/copilot.service.js';
+import type { ChatService } from '../chat/chat.service.js';
 
 export interface TestApp {
   app: Express;
@@ -26,6 +29,9 @@ export function createTestApp(
     publicOrigins?: string[];
     /** Enables the login requirement. */
     auth?: AuthConfig;
+    terminalService?: TerminalService;
+    copilotService?: CopilotService;
+    chatService?: ChatService;
   } = {},
 ): TestApp {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-test-'));
@@ -59,7 +65,11 @@ export function createTestApp(
     historyService: services.historyService,
     savedQueryService: services.savedQueryService,
     overviewService: services.overviewService,
+    gitService: services.gitService,
     rowChangesService: services.rowChangesService,
+    terminalService: options.terminalService,
+    copilotService: options.copilotService,
+    chatService: options.chatService,
   });
   return {
     app,

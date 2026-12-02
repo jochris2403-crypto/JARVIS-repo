@@ -6,7 +6,7 @@ import { healthMonitor } from '@/lib/health-monitor';
 import { cn, formatDuration } from '@/lib/utils';
 import { useSystemStore } from '@/stores/system-store';
 
-/** Live facts about the JARVIS API process, straight from `GET /api/health`. */
+/** Live facts about the STARK API process, straight from `GET /api/health`. */
 export function SystemStatusPanel({ className }: { className?: string }) {
   const apiStatus = useSystemStore((s) => s.apiStatus);
   const health = useSystemStore((s) => s.health);
@@ -17,12 +17,12 @@ export function SystemStatusPanel({ className }: { className?: string }) {
 
   return (
     <section
-      aria-label="JARVIS server"
+      aria-label="STARK server"
       className={cn('rounded-lg border border-border bg-surface shadow-raised', className)}
     >
       <header className="flex h-10 items-center justify-between border-b border-border pr-2 pl-4">
         <div className="flex items-center gap-2.5">
-          <h2 className="text-xs font-semibold">JARVIS server</h2>
+          <h2 className="text-xs font-semibold">STARK server</h2>
           {apiStatus === 'checking' && <Badge tone="warning">Checking</Badge>}
           {apiStatus === 'online' && <Badge tone="success">Online</Badge>}
           {apiStatus === 'offline' && <Badge tone="danger">Offline</Badge>}
@@ -34,13 +34,13 @@ export function SystemStatusPanel({ className }: { className?: string }) {
 
       {apiStatus === 'offline' ? (
         <div className="px-4 py-3.5 text-xs leading-relaxed text-fg-muted">
-          <p className="text-fg">The web app cannot reach the JARVIS API.</p>
+          <p className="text-fg">The web app cannot reach the STARK API.</p>
           <p className="mt-1">
             Start it with{' '}
             <code className="rounded-sm bg-surface-active px-1 py-px font-mono text-2xs">
               npm run dev
             </code>{' '}
-            from the project root. JARVIS retries automatically.
+            from the project root. STARK retries automatically.
           </p>
           {lastError && <p className="mt-1 font-mono text-2xs text-fg-subtle">{lastError}</p>}
         </div>

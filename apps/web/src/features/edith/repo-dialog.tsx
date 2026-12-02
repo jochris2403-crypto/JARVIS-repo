@@ -1,0 +1,240 @@
+import type { GitJob } from '@jarvis/shared';
+import { CircleAlert, Download, FolderOpen, FolderPlus } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { addRepo, cloneRepo } from '@/api/git';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Field } from '@/components/ui/label';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { errorMessage } from '@/lib/errors';
+import { notify } from '@/lib/notify';
+import { useEdithStore, type RepoDialog } from './edith-store';
+import { JobOutput } from './job-output';
+
+const MODES = [
+  { value: 'add', label: 'Open existing', icon: FolderOpen },
+  { value: 'clone', label: 'Clone', icon: Download },
+  { value: 'init', label: 'New repository', icon: FolderPlus },
+] as const;
+
+/** Add a repository: an existing folder, a clone of a URL, or a new empty repository. */
+export function RepoDialogHost() {
+  const dialog = useEdithStore((s) => s.repoDialog);
+  const open = useEdithStore((s) => s.openRepoDialog);
+  return (
+    <Dialog open={dialog !== null} onOpenChange={(next) => !next && open(null)}>
+      <DialogContent className="top-[10%] max-w-xl" onInteractOutside={(e) => e.preventDefault()}>
+        {dialog && <RepoForm initial={dialog} onDone={() => open(null)} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RepoForm({ initial, onDone }: { initial: RepoDialog; onDone: () => void }) {
+  const info = useEdithStore((s) => s.info);
+  const repoAdded = useEdithStore((s) => s.repoAdded);
+  const trackJob = useEdithStore((s) => s.trackJob);
+  const [mode, setMode] = useState<RepoDialog['mode']>(initial.mode);
+  const home = info?.homeDir ?? '';
+  const [folder, setFolder] = useState('');
+  const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
+  const [branch, setBranch] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [job, setJob] = useState<GitJob | null>(null);
+
+  // Suggest a destination for a clone from the URL's last segment.
+  const suggested = (() => {
+    const tail = url.trim().replace(/\/+$/, '').split(/[/:]/).pop() ?? '';
+    const base = tail.replace(/\.git$/, '');
+    return base && home ? `${home}/${base}` : '';
+  })();
+
+  useEffect(() => {
+    // Live progress of a running clone comes from the store's job list.
+    if (!job || job.status !== 'running') return;
+    return useEdithStore.subscribe((s) => {
+      const latest = s.jobs.find((j) => j.id === job.id);
+      if (latest && latest !== job) setJob(latest);
+    });
+  }, [job]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      if (mode === 'clone') {
+        const started = await cloneRepo({
+          url: url.trim(),
+          path: (folder.trim() || suggested).trim(),
+          name: name.trim() || undefined,
+          branch: branch.trim() || undefined,
+        });
+        setJob(started);
+        const finished = await trackJob(started);
+        setJob(finished);
+        if (finished.status === 'succeeded' && finished.repo) {
+          repoAdded(finished.repo);
+          onDone();
+        } else if (finished.status === 'failed') setError(finished.error ?? 'The clone failed');
+      } else {
+        const repo = await addRepo({
+          path: folder.trim(),
+          name: name.trim() || undefined,
+          init: mode === 'init',
+        });
+        repoAdded(repo);
+        notify('success', mode === 'init' ? `Created ${repo.name}` : `Opened ${repo.name}`);
+        onDone();
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cloning = job?.status === 'running';
+
+  return (
+    <form onSubmit={(e) => void submit(e)} noValidate>
+      <DialogHeader>
+        <DialogTitle>Add a repository</DialogTitle>
+        <DialogDescription>
+          Repositories live on the machine that runs the STARK server
+          {home ? (
+            <>
+              {' '}
+              (home: <code className="font-mono text-fg-muted">{home}</code>)
+            </>
+          ) : null}
+          . Removing one from the list later never deletes its folder.
+        </DialogDescription>
+      </DialogHeader>
+      <DialogBody className="flex flex-col gap-4">
+        <SegmentedControl
+          aria-label="How to add"
+          value={mode}
+          onChange={(m) => {
+            setMode(m);
+            setError(null);
+          }}
+          options={MODES}
+          className="self-start"
+        />
+        {mode === 'clone' && (
+          <Field
+            label="Repository URL"
+            htmlFor="repo-url"
+            hint="https, ssh (git@host:org/repo.git) or a local path"
+          >
+            <Input
+              id="repo-url"
+              autoFocus
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://github.com/org/project.git"
+              spellCheck={false}
+              autoComplete="off"
+              className="font-mono"
+              disabled={cloning}
+            />
+          </Field>
+        )}
+        <Field
+          label={mode === 'clone' ? 'Clone into' : 'Folder'}
+          htmlFor="repo-folder"
+          hint={
+            mode === 'add'
+              ? 'Any folder inside the repository; its top level is added.'
+              : mode === 'init'
+                ? 'Created if it does not exist, then initialised with git init.'
+                : 'A new or empty folder.'
+          }
+        >
+          <Input
+            id="repo-folder"
+            autoFocus={mode !== 'clone'}
+            value={folder}
+            onChange={(e) => setFolder(e.target.value)}
+            placeholder={
+              mode === 'clone' ? suggested || `${home}/project` : `${home}/projects/my-app`
+            }
+            spellCheck={false}
+            autoComplete="off"
+            className="font-mono"
+            disabled={cloning}
+          />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Display name" htmlFor="repo-name" optional>
+            <Input
+              id="repo-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={cloning}
+            />
+          </Field>
+          {mode === 'clone' && (
+            <Field label="Branch" htmlFor="repo-branch" optional>
+              <Input
+                id="repo-branch"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+                placeholder="default"
+                className="font-mono"
+                disabled={cloning}
+              />
+            </Field>
+          )}
+        </div>
+        {job && <JobOutput job={job} />}
+        {error && (
+          <p
+            role="alert"
+            className="flex items-start gap-2 rounded-md bg-danger-muted px-3 py-2 text-xs text-danger"
+          >
+            <CircleAlert className="mt-px size-3.5 shrink-0" />
+            <span className="whitespace-pre-wrap">{error}</span>
+          </p>
+        )}
+      </DialogBody>
+      <DialogFooter>
+        {cloning ? (
+          <Button
+            type="button"
+            onClick={() => job && void useEdithStore.getState().cancelJob(job.id)}
+          >
+            Cancel clone
+          </Button>
+        ) : (
+          <Button type="button" variant="ghost" onClick={onDone}>
+            Close
+          </Button>
+        )}
+        <Button
+          type="submit"
+          variant="primary"
+          loading={busy}
+          disabled={
+            busy ||
+            (mode === 'clone' ? !url.trim() || !(folder.trim() || suggested) : !folder.trim())
+          }
+        >
+          {mode === 'clone' ? 'Clone' : mode === 'init' ? 'Create repository' : 'Open repository'}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}

@@ -16,6 +16,10 @@ COPY . .
 RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 
 FROM node:24-slim
+# E.D.I.T.H. runs the git CLI (ssh for git@ remotes, CA certificates for https ones).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git openssh-client ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production \
     JARVIS_HOST=0.0.0.0 \
     JARVIS_DATA_DIR=/data

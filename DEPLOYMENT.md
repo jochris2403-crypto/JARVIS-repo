@@ -16,6 +16,7 @@ JARVIS runs as **one Node.js process** that serves both the API and the built we
 | `JARVIS_SECRET_KEY`        | strongly recommended      | 32-byte key encrypting stored passwords: `openssl rand -base64 32`. If unset, a key file is created in the data dir. Never change it afterwards.                           |
 | `JARVIS_TRUST_PROXY`       | behind a proxy            | `1` on Railway, Fly or behind nginx/Caddy, so client IPs and https are detected correctly. Leave unset otherwise.                                                          |
 | `JARVIS_SESSION_TTL_HOURS` | no (default 12)           | How long a sign-in lasts.                                                                                                                                                  |
+| `JARVIS_TERMINAL`          | no (default `auto`)       | FRIDAY's terminal. `auto`: on only when JARVIS is local; `on`: also on an exposed server (sign-in still required); `off`: never.                                           |
 | `PORT` / `JARVIS_PORT`     | no (default 4310)         | Listening port. Platforms set `PORT` themselves.                                                                                                                           |
 
 **The MySQL server must be reachable from wherever JARVIS runs.** A cloud host cannot reach a database on your laptop or office network (for example the dev instance on port 3307). Use a database that is reachable from the internet, or run JARVIS inside the same network as the database.
@@ -84,6 +85,9 @@ For internet access, put Caddy or nginx in front for https, set `JARVIS_PUBLIC_O
 - Over plain http (Option 1), the password and data travel unencrypted on the local network. Use https for anything internet-facing.
 - Sessions last `JARVIS_SESSION_TTL_HOURS`. Changing `JARVIS_AUTH_PASSWORD` signs everyone out.
 - Ten failed sign-ins from one address lock that address out for 15 minutes.
+- FRIDAY's terminal is a shell on the server as the user JARVIS runs as. It is off on exposed deployments unless `JARVIS_TERMINAL=on`. The Docker image and the portable zip do not include node-pty's native module, so the terminal reports itself unavailable there.
+- Claude Code, the Claude chat and GitHub Copilot follow the terminal: off on exposed deployments unless `JARVIS_TERMINAL=on` (the chat's agent can edit files and run commands as the server's user). Their accounts belong to the JARVIS server, not to each person who signs in to it: Copilot signs in once for the server's user (`~/.config/github-copilot`), and the chat uses the one Anthropic API key connected on that server. So when you give JARVIS to other people, give each person their own copy (the portable zip) rather than one shared server: each then connects their own Anthropic key and signs in to their own GitHub account. (The zip has no terminal, so Claude Code in the terminal — the way to use a Claude Pro / Max subscription — is not available there; the chat works with an API key.) On a shared server, `ANTHROPIC_API_KEY` in `jarvis.env` gives everyone the chat on that key.
+- Installing Copilot or the Claude agent needs network access to the npm registry. The portable zip bundles npm with its Node runtime; elsewhere `npm` must be on the PATH. The chat also needs to reach `api.anthropic.com`.
 
 ## Troubleshooting
 

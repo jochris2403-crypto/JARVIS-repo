@@ -564,6 +564,32 @@
     border-color: var(--border);
   }
 
+  /* Anything clickable shows the hand cursor; disabled controls say so. */
+  a[href],
+  button,
+  summary,
+  select,
+  label[for],
+  label:has(> input, > button[role='switch'], > button[role='checkbox']),
+  [role='button'],
+  [role='tab'],
+  [role='option'],
+  [role='radio'],
+  [role='switch'],
+  [role='checkbox'],
+  [role='menuitem'],
+  [role='menuitemradio'],
+  [role='menuitemcheckbox'],
+  input[type='checkbox'],
+  input[type='radio'] {
+    cursor: pointer;
+  }
+  :disabled,
+  [aria-disabled='true'],
+  [data-disabled] {
+    cursor: not-allowed;
+  }
+
   /*
    * Interface scale. Every size in the UI is expressed in rem, so changing the
    * root font size scales text, controls and spacing together. `--ui-scale` is
@@ -689,4 +715,36 @@
 /* Table nodes draw their own selection state. */
 .react-flow__node-table.selected {
   outline: none;
+}
+
+/* ── F.R.I.D.A.Y. terminal ─────────────────────────────────────────────────── */
+
+.stark-terminal-host,
+.stark-terminal-host .xterm {
+  height: 100%;
+}
+
+.stark-terminal-host .xterm-viewport {
+  background-color: transparent !important;
+}
+
+/* The tab's arc reactor while a command runs. */
+.stark-reactor {
+  animation: stark-reactor 1.4s ease-in-out infinite;
+}
+
+@keyframes stark-reactor {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 6px 1px color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stark-reactor {
+    animation: none;
+  }
 }

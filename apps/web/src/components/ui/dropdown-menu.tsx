@@ -13,7 +13,7 @@ export const menuContentClass =
   'z-50 min-w-48 overflow-hidden rounded-lg border border-border-strong bg-surface-overlay p-1 text-fg shadow-overlay data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97] data-[state=closed]:animate-out data-[state=closed]:fade-out-0';
 
 export const menuItemClass =
-  'relative flex h-7 cursor-default select-none items-center gap-2 rounded-md px-2 text-sm outline-none transition-colors data-[highlighted]:bg-surface-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-fg-muted';
+  'relative flex h-7 cursor-pointer select-none items-center gap-2 rounded-md px-2 text-sm outline-none transition-colors data-[highlighted]:bg-surface-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-fg-muted';
 
 export function DropdownMenuContent({
   className,

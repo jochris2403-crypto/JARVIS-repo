@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { IncomingHttpHeaders } from 'node:http';
 import type { Request, Response } from 'express';
 import type { AuthConfig } from '../config/env.js';
 
@@ -13,7 +14,10 @@ function base64url(value: Buffer | string): string {
 }
 
 /** Reads one cookie from the request without pulling in a cookie-parser dependency. */
-export function readCookie(req: Request, name: string): string | undefined {
+export function readCookie(
+  req: { headers: IncomingHttpHeaders },
+  name: string,
+): string | undefined {
   const header = req.headers.cookie;
   if (!header) return undefined;
   for (const part of header.split(';')) {

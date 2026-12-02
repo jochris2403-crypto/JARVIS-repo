@@ -7,7 +7,7 @@ test.describe('application shell', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
     await expect(page.getByText('Server online')).toBeVisible();
     await expect(
-      page.getByRole('region', { name: 'JARVIS server' }).getByText(/^v\d+\.\d+\.\d+$/),
+      page.getByRole('region', { name: 'STARK server' }).getByText(/^v\d+\.\d+\.\d+$/),
     ).toBeVisible();
   });
 
@@ -27,7 +27,7 @@ test.describe('application shell', () => {
     // The shell (which owns keyboard shortcuts) mounts once the session check completes.
     await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
     await page.keyboard.press('ControlOrMeta+k');
-    await page.getByPlaceholder('Search workspaces and commands…').fill('theme light');
+    await page.getByPlaceholder('Search views and commands…').fill('theme light');
     await page.keyboard.press('Enter');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await page.reload();

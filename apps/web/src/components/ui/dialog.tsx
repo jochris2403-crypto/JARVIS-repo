@@ -11,11 +11,21 @@ export function DialogContent({
   className,
   children,
   showClose = true,
+  overlayClassName,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content> & { showClose?: boolean }) {
+}: ComponentProps<typeof DialogPrimitive.Content> & {
+  showClose?: boolean;
+  /** Replaces the dimmed, blurred backdrop (e.g. to keep the page readable behind). */
+  overlayClassName?: string;
+}) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
+      <DialogPrimitive.Overlay
+        className={cn(
+          'fixed inset-0 z-50 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
+          overlayClassName ?? 'bg-black/55 backdrop-blur-[2px]',
+        )}
+      />
       <DialogPrimitive.Content
         className={cn(
           'fixed top-[18%] left-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 rounded-lg border border-border-strong bg-surface-overlay text-fg shadow-overlay',

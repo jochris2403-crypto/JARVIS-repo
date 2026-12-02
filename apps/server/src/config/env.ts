@@ -21,6 +21,8 @@ const envSchema = z.object({
   // Public URLs injected by hosting platforms; added to the public origins automatically.
   RAILWAY_PUBLIC_DOMAIN: z.string().optional(),
   FLY_APP_NAME: z.string().optional(),
+  /** F.R.I.D.A.Y.'s terminal: `auto` (on only when JARVIS listens on loopback), `on` or `off`. */
+  JARVIS_TERMINAL: z.enum(['auto', 'on', 'off']).default('auto'),
   JARVIS_AUTH_USERNAME: z.string().min(1).default('admin'),
   /** Enables the login screen. Required whenever JARVIS listens on a non-loopback interface. */
   JARVIS_AUTH_PASSWORD: z.string().optional(),
@@ -69,6 +71,8 @@ export interface ServerConfig {
   auth?: AuthConfig;
   /** Value for Express's `trust proxy` setting (hops). 0 disables it. */
   trustProxy: number;
+  /** Whether F.R.I.D.A.Y.'s terminal may open shells, and why not. */
+  terminal: { enabled: boolean; reason?: string };
 }
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
@@ -136,6 +140,20 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): ServerConfi
     throw new Error(`Invalid JARVIS configuration:\n${problems.join('\n')}`);
   }
 
+  // A terminal is a shell on this machine. When JARVIS is reachable from other machines
+  // it stays off unless explicitly turned on (and a login is then always required).
+  const exposed = !isLoopbackHost(env.JARVIS_HOST) || publicOrigins.length > 0;
+  const terminal =
+    env.JARVIS_TERMINAL === 'off'
+      ? { enabled: false, reason: 'The terminal is turned off (JARVIS_TERMINAL=off).' }
+      : env.JARVIS_TERMINAL === 'auto' && exposed
+        ? {
+            enabled: false,
+            reason:
+              'The terminal is off because JARVIS is reachable from other machines. Set JARVIS_TERMINAL=on to allow it for signed-in users.',
+          }
+        : { enabled: true };
+
   const webOrigin = new URL(env.JARVIS_WEB_ORIGIN).origin;
   const origins = [
     ...loopbackVariants(webOrigin),
@@ -161,5 +179,6 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): ServerConfi
         }
       : undefined,
     trustProxy: env.JARVIS_TRUST_PROXY,
+    terminal,
   };
 }

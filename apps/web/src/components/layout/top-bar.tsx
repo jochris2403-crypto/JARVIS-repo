@@ -3,7 +3,6 @@ import {
   LogOut,
   Palette,
   PanelLeft,
-  Search,
   Settings,
   SlidersHorizontal,
   ZoomIn,
@@ -26,7 +25,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Kbd } from '@/components/ui/kbd';
 import { ThemeSwatch } from '@/components/ui/theme-swatch';
 import { Tooltip } from '@/components/ui/tooltip';
 import { getTheme, THEME_FAMILIES, THEMES, themesInFamily } from '@/lib/themes';
@@ -34,30 +32,16 @@ import { modKeyLabel } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth-store';
 import { normalizeUiScale, UI_SCALES, useUiStore, type ThemePreference } from '@/stores/ui-store';
 import { ConnectionSwitcher, DatabaseSwitcher } from '@/features/connections/connection-switcher';
+import { RepoContext } from '@/features/edith/repo-context';
+import { useActiveModule } from '@/hooks/use-active-module';
 import { NotificationCenter } from './notification-center';
 
 export function TopBar() {
-  const openPalette = useUiStore((s) => s.setCommandPaletteOpen);
-
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-surface px-3">
       <ConnectionContext />
 
-      <div className="flex min-w-0 flex-1 justify-center">
-        <button
-          type="button"
-          onClick={() => openPalette(true)}
-          aria-label="Search and commands"
-          className="flex h-7 w-full max-w-md items-center gap-2 rounded-md border border-border-strong bg-surface-raised px-2.5 text-xs text-fg-subtle shadow-raised transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-fg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        >
-          <Search className="size-3.5 shrink-0" />
-          <span className="truncate">Search or run a command…</span>
-          <span className="ml-auto flex shrink-0 gap-0.5">
-            <Kbd>{modKeyLabel}</Kbd>
-            <Kbd>K</Kbd>
-          </span>
-        </button>
-      </div>
+      <div className="min-w-0 flex-1" />
 
       <div className="flex shrink-0 items-center gap-0.5">
         <NotificationCenter />
@@ -68,6 +52,8 @@ export function TopBar() {
 }
 
 function ConnectionContext() {
+  const module = useActiveModule();
+  if (module === 'edith' || module === 'friday') return <RepoContext />;
   return (
     <div className="flex shrink-0 items-center gap-1.5">
       <ConnectionSwitcher />

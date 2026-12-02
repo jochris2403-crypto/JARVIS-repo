@@ -398,7 +398,7 @@ const Row = memo(function Row({
       title={node.detail ? `${node.label} — ${node.detail}` : node.label}
       style={{ paddingLeft: `${(level - 1) * 0.75 + 0.25}rem` }}
       className={cn(
-        'group/row relative flex h-6 shrink-0 cursor-default items-center gap-1 pr-1 text-xs outline-none select-none',
+        'group/row relative flex h-6 shrink-0 cursor-pointer items-center gap-1 pr-1 text-xs outline-none select-none',
         'hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
         selected && 'bg-accent-muted hover:bg-accent-muted',
         node.kind === 'group' && 'text-2xs font-medium tracking-wide text-fg-muted uppercase',

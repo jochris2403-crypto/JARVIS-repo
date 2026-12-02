@@ -19,6 +19,8 @@ export const API_ERROR_CODES = [
   'DB_QUERY_FAILED',
   'QUERY_TIMEOUT',
   'QUERY_CANCELLED',
+  'GIT_FAILED',
+  'GIT_UNAVAILABLE',
   'INTERNAL_ERROR',
 ] as const;
 

@@ -1,4 +1,4 @@
-import { APP_TAGLINE } from '@jarvis/shared';
+import { MODULES, SUITE_TAGLINE } from '@jarvis/shared';
 import { CircleAlert, LogIn } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Outlet } from 'react-router';
@@ -37,7 +37,7 @@ export function AuthGate() {
   return (
     <Centered>
       <LogoMark active className="size-10" />
-      <span className="sr-only">Connecting to the JARVIS server…</span>
+      <span className="sr-only">Connecting to the STARK server…</span>
     </Centered>
   );
 }
@@ -56,7 +56,15 @@ function Brand() {
       <LogoMark className="size-11" />
       <div className="flex flex-col items-center gap-1">
         <Wordmark />
-        <p className="text-2xs text-fg-subtle">{APP_TAGLINE}</p>
+        <p className="text-2xs text-fg-subtle">{SUITE_TAGLINE}</p>
+        <p className="mt-1 text-2xs text-fg-subtle">
+          {MODULES.map((m, i) => (
+            <span key={m.id}>
+              {i > 0 && ' · '}
+              <span className="font-mono text-fg-muted">{m.name}</span>
+            </span>
+          ))}
+        </p>
       </div>
     </div>
   );
@@ -103,7 +111,7 @@ function LoginScreen() {
             <h1 id="login-title" className="text-base font-semibold">
               Sign in
             </h1>
-            <p className="text-xs text-fg-muted">Use the account set on the JARVIS server.</p>
+            <p className="text-xs text-fg-muted">Use the account set on the STARK server.</p>
           </div>
 
           <Field label="Username" htmlFor="login-username">

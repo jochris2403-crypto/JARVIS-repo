@@ -1,3 +1,4 @@
+import { MODULES, type ModuleId } from '@jarvis/shared';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
@@ -17,7 +18,7 @@ export function normalizeUiScale(value: unknown): UiScale {
   );
 }
 
-export type SidebarSectionId = 'connections' | 'explorer' | 'saved' | 'recent';
+export type SidebarSectionId = 'connections' | 'explorer' | 'saved' | 'recent' | 'repositories';
 
 interface UiState {
   theme: ThemePreference;
@@ -27,6 +28,8 @@ interface UiState {
   sidebarCollapsed: boolean;
   /** Expanded state of each collapsible sidebar section. */
   sidebarSections: Record<SidebarSectionId, boolean>;
+  /** The module last shown; suite pages (settings) keep its sidebar and tabs. */
+  lastModule: ModuleId;
   /** Transient — not persisted. */
   commandPaletteOpen: boolean;
 
@@ -37,6 +40,7 @@ interface UiState {
   setSidebarCollapsed: (value: boolean) => void;
   toggleSidebarSection: (id: SidebarSectionId) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setLastModule: (id: ModuleId) => void;
 }
 
 export const DEFAULT_SIDEBAR_SECTIONS: Record<SidebarSectionId, boolean> = {
@@ -44,6 +48,7 @@ export const DEFAULT_SIDEBAR_SECTIONS: Record<SidebarSectionId, boolean> = {
   explorer: true,
   saved: false,
   recent: false,
+  repositories: true,
 };
 
 export const useUiStore = create<UiState>()(
@@ -54,6 +59,7 @@ export const useUiStore = create<UiState>()(
       uiScale: DEFAULT_UI_SCALE,
       sidebarCollapsed: false,
       sidebarSections: DEFAULT_SIDEBAR_SECTIONS,
+      lastModule: 'jarvis',
       commandPaletteOpen: false,
 
       setTheme: (theme) => set({ theme }),
@@ -64,6 +70,7 @@ export const useUiStore = create<UiState>()(
       toggleSidebarSection: (id) =>
         set((s) => ({ sidebarSections: { ...s.sidebarSections, [id]: !s.sidebarSections[id] } })),
       setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+      setLastModule: (lastModule) => set({ lastModule }),
     }),
     {
       name: 'jarvis.ui',
@@ -78,13 +85,33 @@ export const useUiStore = create<UiState>()(
           theme: isThemeId(state.theme) ? state.theme : DEFAULT_THEME,
         };
       },
+      // Sections added later (e.g. Repositories) take their default instead of being undefined.
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<UiState>;
+        return {
+          ...current,
+          ...saved,
+          sidebarSections: { ...DEFAULT_SIDEBAR_SECTIONS, ...saved.sidebarSections },
+          lastModule: MODULES.some((m) => m.id === saved.lastModule)
+            ? (saved.lastModule as ModuleId)
+            : 'jarvis',
+        };
+      },
       storage: createJSONStorage(() => localStorage),
-      partialize: ({ theme, reducedMotion, uiScale, sidebarCollapsed, sidebarSections }) => ({
+      partialize: ({
         theme,
         reducedMotion,
         uiScale,
         sidebarCollapsed,
         sidebarSections,
+        lastModule,
+      }) => ({
+        theme,
+        reducedMotion,
+        uiScale,
+        sidebarCollapsed,
+        sidebarSections,
+        lastModule,
       }),
     },
   ),

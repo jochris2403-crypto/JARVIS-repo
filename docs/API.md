@@ -294,3 +294,96 @@ Stored in the JARVIS data directory (`query-history.jsonl`, `saved-queries.json`
 - `POST /saved-query-folders`, `PATCH /saved-query-folders/:folderId`, `DELETE /saved-query-folders/:folderId` (its queries move out, they are not deleted).
 
 Visual queries store the builder state as `{ version, state }` beside the SQL text.
+
+## Git (E.D.I.T.H.)
+
+All under `/api/git`. Repository routes are `/repos/:repoId/...` and accept `?worktree=<path>` to act on a linked worktree. Bodies and responses are the `git*` schemas in `packages/shared/src/schemas/git.ts`. Failures use `GIT_FAILED` (400, git's message) and `GIT_UNAVAILABLE` (503, git not installed).
+
+| Method           | Path                                                                                             | Purpose                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| GET              | `/info`                                                                                          | git version and global identity                                                    |
+| GET, POST        | `/repos`                                                                                         | list / add a local repository                                                      |
+| POST             | `/repos/clone`                                                                                   | clone a URL (returns a job)                                                        |
+| PATCH, DELETE    | `/repos/:repoId`                                                                                 | rename / forget (files are left alone)                                             |
+| GET              | `/jobs/:jobId`, POST `/jobs/:jobId/cancel`                                                       | progress of clone/fetch/pull/push                                                  |
+| GET              | `/status`                                                                                        | porcelain v2 status (untracked files listed one by one) plus operation in progress |
+| POST             | `/stage`, `/unstage`, `/discard`, `/apply-patch`                                                 | index and working-tree changes (whole files, hunks, lines)                         |
+| GET              | `/diff`, `/file`; PUT `/file`                                                                    | diffs and file contents (see below)                                                |
+| POST             | `/commit`; GET/PUT `/identity`                                                                   | commit (amend, sign-off, no-verify); repository identity                           |
+| GET              | `/log`, `/commits/:rev`                                                                          | history pages and commit details                                                   |
+| GET              | `/refs`                                                                                          | branches, remote branches, tags                                                    |
+| POST             | `/branches`, `/branches/rename`, `/branches/delete`, `/branches/upstream`, `/checkout`, `/merge` | branches                                                                           |
+| POST             | `/tags`, `/tags/delete`, `/tags/push`                                                            | tags                                                                               |
+| GET, POST, PATCH | `/remotes`; POST `/remotes/delete`                                                               | remotes                                                                            |
+| POST             | `/fetch`, `/pull`, `/push`                                                                       | network operations (jobs)                                                          |
+| GET, POST        | `/worktrees`; POST `/worktrees/remove`, `/worktrees/lock`, `/worktrees/prune`                    | worktrees                                                                          |
+| GET, POST        | `/stashes`; POST `/stashes/apply`, `/stashes/drop`, `/stashes/clear`, `/stashes/branch`          | stash                                                                              |
+| POST             | `/cherry-pick`, `/revert`, `/reset`, `/rebase`, `/rebase/interactive`                            | rewriting history; may stop for conflicts                                          |
+| POST             | `/operation`                                                                                     | continue / skip / abort the operation in progress                                  |
+| GET              | `/conflict`; POST `/resolve`                                                                     | conflict versions (base, ours, theirs, working) and resolution                     |
+
+### Files and search (F.R.I.D.A.Y.)
+
+| Method | Path                                              | Purpose                                                                                                                                                                                                           |
+| ------ | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/file?path=`                                     | `{ content, binary, utf8, size, hash }` — `hash` is the SHA-1 of the bytes, `null` when the file is missing                                                                                                       |
+| PUT    | `/file`                                           | body `{ path, content, expectedHash? }` → `{ hash, size, status }`; 409 `CONFLICT` if the file changed on disk (`expectedHash: null` means "must not exist")                                                      |
+| GET    | `/files`                                          | `{ files, truncated }` — tracked and untracked, ignored files excluded (50 000 max)                                                                                                                               |
+| POST   | `/files/rename`                                   | body `{ from, to }`; refuses to overwrite                                                                                                                                                                         |
+| POST   | `/files/delete`                                   | body `{ path }`; files only                                                                                                                                                                                       |
+| GET    | `/search?q=&regex=&case=&word=&include=&context=` | `{ matches: [{ path, line, column, text, before, after }], fileCount, truncated }` — flags are `0`/`1`; `include` is comma-separated globs; `context` (`0`–`3`) fills `before`/`after` with the surrounding lines |
+
+Paths are relative to the repository (or worktree) root; `..`, absolute paths, `.git` and symbolic links that lead outside the root are refused.
+
+### Claude Code link (F.R.I.D.A.Y.)
+
+`GET /api/ide` → `{ available, reason?, port, clients, claudeCommand }` — the bridge's port, how many Claude Code sessions are connected, and how to start `claude` (null when not installed). Present when the terminal is.
+
+**Socket** `GET /api/ide/socket` (WebSocket; same checks as the terminal socket). JSON messages:
+
+- browser → server: `{ t: 'state', target, editors: [{ path, active, dirty, preview, languageId, lineCount }], selection: { path, text, start, end } | null }`, `{ t: 'reply', id, ok, message? }`, `{ t: 'decide', id, accept }`, `{ t: 'mention', path, lineStart?, lineEnd? }` (0-based lines)
+- server → browser: `{ t: 'clients', count, port }`, `{ t: 'call', id, command: { kind: 'open', target, path, line?, endLine?, startText?, endText?, preview, focus } | { kind: 'save', target, path } }`, `{ t: 'diff', id, title, target, path, isNew, file, contents }`, `{ t: 'diffClosed', id }`
+
+Claude Code itself connects to the bridge's own loopback port (announced in `~/.claude/ide/<port>.lock`), not to the API.
+
+### GitHub Copilot (F.R.I.D.A.Y.)
+
+| Method | Path                | Description                                                                                                                                                                                              |
+| ------ | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/copilot`          | `{ available, reason?, installed, installing, installError, version, running, auth, user, signIn: { userCode, verificationUri } \| null, message }`; `?check=1` asks Copilot for the sign-in state first |
+| POST   | `/copilot/install`  | downloads the pinned language server → `202` status                                                                                                                                                      |
+| POST   | `/copilot/sign-in`  | starts GitHub's device sign-in; the code is in `signIn` until it completes                                                                                                                               |
+| POST   | `/copilot/sign-out` | signs Copilot out                                                                                                                                                                                        |
+| POST   | `/copilot/complete` | body `{ repoId, worktree?, path, text, version, position: { line, character }, tabSize?, insertSpaces?, invoked? }` → `{ items: [{ insertText, range, uuid }] }` (empty when not signed in)              |
+| POST   | `/copilot/event`    | body `{ uuid, event: 'shown' \| 'accepted' }` → `204`                                                                                                                                                    |
+
+### Claude chat (F.R.I.D.A.Y.)
+
+`/api/chat`. Present when the terminal is on (same exposure rule); otherwise `available` is `false` and the other routes answer `FORBIDDEN`.
+
+| Method | Path            | Description                                                                                                                                                                             |
+| ------ | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/chat`         | `{ available, reason?, installed, installing, installError, version, account: { connected, source: 'saved' \| 'env' \| null, hint } }` (`hint` is `…` plus the key's last 4 characters) |
+| POST   | `/chat/install` | downloads the pinned Claude Agent SDK → `202` status                                                                                                                                    |
+| PUT    | `/chat/account` | body `{ apiKey }` (`sk-ant-…`): checked with Anthropic (`400` if refused), then stored encrypted → status                                                                               |
+| DELETE | `/chat/account` | forgets the stored key (and ends open conversations) → status                                                                                                                           |
+
+Conversations run over the WebSocket `/api/chat/socket` (same Host / Origin / session checks as the terminal):
+
+- browser → server: `{ t: 'attach', conversation }`, `{ t: 'send', conversation, target: { repoId, worktree }, model, text }`, `{ t: 'permission', conversation, id, allow, always? }`, `{ t: 'stop', conversation }`, `{ t: 'close', conversation }` (`conversation` is a UUID the browser picks)
+- server → browser: `{ t: 'history', conversation, events, busy }` (on attach), `{ t: 'event', conversation, event }`, `{ t: 'busy', conversation, busy }`; events are `user`, `ready { model, cwd }`, `text { id, delta }`, `tool { id, name, input }`, `toolResult { id, ok, output }`, `permission { id, tool, title, input, diff?, canAlways }`, `permissionDone { id, allowed }`, `done { costUsd, error }`, `error { message }`
+
+### Terminal (F.R.I.D.A.Y.)
+
+`/api/terminal`. Available when `JARVIS_TERMINAL` allows it (see DEPLOYMENT.md); otherwise `available` is `false` with a `reason`, and creating a session is refused with `FORBIDDEN`.
+
+| Method | Path            | Description                                                                                                               |
+| ------ | --------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/`             | `{ available, reason?, shell?, maxSessions, sessions: [{ id, repoId, cwd, shell, process, busy, createdAt, exitCode }] }` |
+| POST   | `/sessions`     | body `{ repoId, worktree?, cols, rows }` → `201` session; the shell starts in the repository's folder                     |
+| DELETE | `/sessions/:id` | kills the shell → `204`                                                                                                   |
+
+**Socket** `GET /api/terminal/sessions/:id/socket` (WebSocket upgrade). Requires an allowed `Origin`, and the session cookie when sign-in is on. Messages are JSON:
+
+- client → server: `{ t: 'in', d }` (keystrokes), `{ t: 'resize', cols, rows }`
+- server → client: `{ t: 'replay', d, cols, rows }` (buffered output, sent first), `{ t: 'out', d }`, `{ t: 'state', process, busy }`, `{ t: 'done', process, ms }` (a command finished), `{ t: 'exit', code }`

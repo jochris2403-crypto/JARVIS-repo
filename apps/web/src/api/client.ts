@@ -49,7 +49,7 @@ export function setUnauthorizedHandler(handler: (() => void) | undefined): void 
 }
 
 /**
- * Typed fetch wrapper for the JARVIS API.
+ * Typed fetch wrapper for the STARK API.
  * - Validates successful responses against a Zod schema.
  * - Normalises every failure into an `ApiClientError`.
  */
@@ -71,9 +71,9 @@ export async function apiRequest<TSchema extends z.ZodType>(
     });
   } catch (error) {
     if (timeoutSignal.aborted)
-      throw new ApiClientError('TIMEOUT', 'The JARVIS server did not respond in time');
+      throw new ApiClientError('TIMEOUT', 'The STARK server did not respond in time');
     if (signal?.aborted) throw new ApiClientError('ABORTED', 'Request cancelled');
-    throw new ApiClientError('NETWORK_ERROR', 'Cannot reach the JARVIS server', {
+    throw new ApiClientError('NETWORK_ERROR', 'Cannot reach the STARK server', {
       details: String(error),
     });
   }

@@ -16,6 +16,8 @@ import { SavedQueryService } from './services/saved-query.service.js';
 import { OverviewService } from './services/overview.service.js';
 import { HistoryStore } from './storage/history-store.js';
 import { SavedQueryStore } from './storage/saved-query-store.js';
+import { GitService } from './services/git.service.js';
+import { RepoStore } from './storage/repo-store.js';
 
 export interface Services {
   connectionService: ConnectionService;
@@ -30,6 +32,7 @@ export interface Services {
   historyService: HistoryService;
   savedQueryService: SavedQueryService;
   overviewService: OverviewService;
+  gitService: GitService;
   /** The 32-byte server key; also the root of the session-signing key. */
   masterKey: Buffer;
 }
@@ -59,6 +62,7 @@ export function createServices(options: {
       connectionService,
     ),
     overviewService: new OverviewService(connectionManager),
+    gitService: new GitService(new RepoStore(options.dataDir)),
     connectionManager,
     connectionService,
     queryService: new QueryService(connectionService, executor),

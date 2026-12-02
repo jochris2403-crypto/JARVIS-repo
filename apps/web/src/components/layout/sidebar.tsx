@@ -1,5 +1,6 @@
 import {
   Bookmark,
+  FolderGit2,
   ChevronRight,
   Database,
   History,
@@ -10,14 +11,18 @@ import {
   Settings,
   type LucideIcon,
 } from 'lucide-react';
-import { APP_TAGLINE } from '@jarvis/shared';
+import { MODULES, SUITE_NAME, SUITE_TAGLINE, type ModuleId } from '@jarvis/shared';
 import type { ReactNode } from 'react';
 import { NavLink } from 'react-router';
+import { MODULE_HOME } from '@/app/modules';
+import { MODULE_ICONS } from '@/app/module-icons';
 import { SETTINGS_PATH } from '@/app/paths';
 import { LogoMark, Wordmark } from '@/components/brand/logo';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { ConnectionList } from '@/features/connections/connection-list';
+import { AddRepositoryButton, RepositoryList } from '@/features/edith/repository-list';
+import { useActiveModule } from '@/hooks/use-active-module';
 import { ExplorerList } from '@/features/explorer/explorer-list';
 import { RecentActivity } from '@/features/history/recent-activity';
 import { NewFolderButton, SavedList } from '@/features/saved/saved-list';
@@ -55,7 +60,7 @@ function NewConnectionButton() {
  * Sidebar sections (PROMPT.md §4). A section whose feature is not built yet
  * shows an honest empty state, never fake data.
  */
-const SECTIONS: readonly SidebarSection[] = [
+const JARVIS_SECTIONS: readonly SidebarSection[] = [
   {
     id: 'connections',
     label: 'Connections',
@@ -84,6 +89,23 @@ const SECTIONS: readonly SidebarSection[] = [
   },
 ];
 
+const EDITH_SECTIONS: readonly SidebarSection[] = [
+  {
+    id: 'repositories',
+    label: 'Repositories',
+    icon: FolderGit2,
+    render: () => <RepositoryList />,
+    action: () => <AddRepositoryButton />,
+  },
+];
+
+const SECTIONS: Record<ModuleId, readonly SidebarSection[]> = {
+  jarvis: JARVIS_SECTIONS,
+  edith: EDITH_SECTIONS,
+  // F.R.I.D.A.Y. edits the same repositories E.D.I.T.H. manages.
+  friday: EDITH_SECTIONS,
+};
+
 export function Sidebar() {
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
   return (
@@ -102,13 +124,14 @@ export function Sidebar() {
 
 function Brand({ compact = false }: { compact?: boolean }) {
   const checking = useSystemStore((s) => s.apiStatus === 'checking');
+  const module = useActiveModule();
   return (
-    // The name's expansion is always one hover (or keyboard focus) away.
-    <Tooltip content={APP_TAGLINE} side={compact ? 'right' : 'bottom'}>
+    // The suite's expansion is always one hover (or keyboard focus) away.
+    <Tooltip content={`${SUITE_NAME} — ${SUITE_TAGLINE}`} side={compact ? 'right' : 'bottom'}>
       <NavLink
-        to="/"
-        aria-label="JARVIS home"
-        aria-description={APP_TAGLINE}
+        to={MODULE_HOME[module]}
+        aria-label="STARK home"
+        aria-description={SUITE_TAGLINE}
         className="flex items-center gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         <LogoMark active={checking} />
@@ -118,10 +141,58 @@ function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
+/** Switches between the suite's modules; each opens at its home view. */
+function ModuleSwitcher({ compact = false }: { compact?: boolean }) {
+  const active = useActiveModule();
+  return (
+    <nav
+      aria-label="Modules"
+      className={cn(
+        'flex shrink-0 gap-1 border-b border-border p-1.5',
+        compact ? 'flex-col items-center' : 'items-stretch',
+      )}
+    >
+      {MODULES.map((m) => {
+        const Icon = MODULE_ICONS[m.id];
+        const current = m.id === active;
+        return (
+          <Tooltip
+            key={m.id}
+            content={
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">{m.name}</span>
+                <span className="text-fg-muted">{m.tagline}</span>
+              </span>
+            }
+            side={compact ? 'right' : 'bottom'}
+          >
+            <NavLink
+              to={MODULE_HOME[m.id]}
+              aria-current={current ? 'page' : undefined}
+              aria-label={compact ? m.name : undefined}
+              className={cn(
+                'flex items-center justify-center gap-1.5 rounded-md text-xs font-semibold tracking-[0.12em] transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                compact ? 'size-8' : 'h-7 flex-1',
+                current
+                  ? 'bg-accent-muted text-accent'
+                  : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
+              )}
+            >
+              <Icon className="size-3.5" />
+              {!compact && m.shortName}
+            </NavLink>
+          </Tooltip>
+        );
+      })}
+    </nav>
+  );
+}
+
 function ExpandedSidebar() {
   const sections = useUiStore((s) => s.sidebarSections);
   const toggleSection = useUiStore((s) => s.toggleSidebarSection);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const module = useActiveModule();
 
   return (
     <>
@@ -138,9 +209,10 @@ function ExpandedSidebar() {
           </Button>
         </Tooltip>
       </div>
+      <ModuleSwitcher />
 
       <nav aria-label="Sidebar sections" className="min-h-0 flex-1 overflow-y-auto py-1.5">
-        {SECTIONS.map((section) => {
+        {SECTIONS[module].map((section) => {
           const open = sections[section.id];
           const panelId = `sidebar-section-${section.id}`;
           return (
@@ -194,6 +266,7 @@ function CollapsedRail() {
   const setCollapsed = useUiStore((s) => s.setSidebarCollapsed);
   const sections = useUiStore((s) => s.sidebarSections);
   const toggleSection = useUiStore((s) => s.toggleSidebarSection);
+  const module = useActiveModule();
 
   const openSection = (id: SidebarSectionId) => {
     if (!sections[id]) toggleSection(id);
@@ -205,6 +278,7 @@ function CollapsedRail() {
       <div className="flex h-11 shrink-0 items-center justify-center border-b border-border">
         <Brand compact />
       </div>
+      <ModuleSwitcher compact />
       <nav
         aria-label="Sidebar sections"
         className="flex min-h-0 flex-1 flex-col items-center gap-1 py-2"
@@ -220,7 +294,7 @@ function CollapsedRail() {
           </Button>
         </Tooltip>
         <span aria-hidden className="my-1 h-px w-5 bg-border" />
-        {SECTIONS.map(({ id, label, icon: Icon }) => (
+        {SECTIONS[module].map(({ id, label, icon: Icon }) => (
           <Tooltip key={id} content={label} side="right">
             <Button
               variant="ghost"

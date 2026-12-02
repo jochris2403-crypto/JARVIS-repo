@@ -1,20 +1,32 @@
-import { APP_NAME, APP_TAGLINE, WORKSPACES } from '@jarvis/shared';
+import { getModule, MODULES, SUITE_NAME, SUITE_TAGLINE } from '@jarvis/shared';
 import type { ReactNode } from 'react';
+import { MODULE_NAV } from '@/app/modules';
 import { LogoMark } from '@/components/brand/logo';
 import { Kbd } from '@/components/ui/kbd';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { ThemeSwatch } from '@/components/ui/theme-swatch';
+import {
+  combosFor,
+  comboKeys,
+  FRIDAY_SHORTCUTS,
+  SHORTCUT_GROUPS,
+} from '@/features/friday/shortcuts';
 import { SystemStatusPanel } from '@/features/system/system-status-panel';
 import { THEME_FAMILIES, THEMES, themesInFamily, type ThemeDefinition } from '@/lib/themes';
-import { altKeyLabel, cn, modKeyLabel } from '@/lib/utils';
+import { altKeyLabel, cn, isMac, modKeyLabel } from '@/lib/utils';
 import { normalizeUiScale, UI_SCALES, useUiStore, type ThemePreference } from '@/stores/ui-store';
 
 const SHORTCUTS: readonly { label: string; keys: string[] }[] = [
   { label: 'Open command palette', keys: [modKeyLabel, 'K'] },
   { label: 'Toggle sidebar', keys: [modKeyLabel, 'B'] },
   { label: 'Open settings', keys: [modKeyLabel, ','] },
-  ...WORKSPACES.map((w) => ({ label: `Go to ${w.label}`, keys: [altKeyLabel, w.shortcut] })),
+  ...MODULES.flatMap((m) =>
+    MODULE_NAV[m.id].map((w) => ({
+      label: `${getModule(m.id).shortName}: go to ${w.label}`,
+      keys: [altKeyLabel, w.shortcut],
+    })),
+  ),
 ];
 
 export function SettingsPage() {
@@ -84,11 +96,61 @@ export function SettingsPage() {
         </ul>
       </SettingsGroup>
 
+      <SettingsGroup title={`${getModule('friday').name} editor shortcuts`}>
+        <p className="pt-2 text-xs text-fg-muted">
+          Active while the F.R.I.D.A.Y. IDE is open, shown for this computer.{' '}
+          {isMac
+            ? 'On Windows and Linux, ⌘ becomes Ctrl and ⌥ becomes Alt.'
+            : 'On macOS, Ctrl becomes ⌘ (Ctrl+H stays Ctrl) and Alt becomes ⌥.'}
+        </p>
+        <div className="grid gap-x-8 sm:grid-cols-2">
+          {SHORTCUT_GROUPS.map((group) => (
+            <section key={group} aria-label={`${group} shortcuts`} className="pt-3">
+              <h3 className="pb-1 text-2xs font-semibold tracking-wide text-fg-subtle uppercase">
+                {group}
+              </h3>
+              <ul>
+                {FRIDAY_SHORTCUTS.filter((d) => d.group === group).map((def) => (
+                  <li
+                    key={def.id}
+                    className="flex min-h-8 items-center justify-between gap-3 text-xs text-fg-muted"
+                  >
+                    <span>
+                      {def.label}
+                      {def.scope === 'terminal' && (
+                        <span className="ml-1.5 text-2xs text-fg-subtle">in the terminal</span>
+                      )}
+                    </span>
+                    <span className="flex flex-wrap items-center justify-end gap-1">
+                      {combosFor(def).map((combo, i) => (
+                        <span key={i} className="flex items-center gap-0.5">
+                          {i > 0 && <span className="px-0.5 text-2xs text-fg-subtle">or</span>}
+                          {comboKeys(combo).map((key) => (
+                            <Kbd key={key}>{key}</Kbd>
+                          ))}
+                        </span>
+                      ))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      </SettingsGroup>
+
       <footer className="flex items-center gap-3 border-t border-border pt-4 text-xs text-fg-subtle">
         <LogoMark className="size-5" />
-        <span>
-          <span className="font-medium text-fg-muted">{APP_NAME}</span> — {APP_TAGLINE}
-        </span>
+        <div className="flex flex-col gap-0.5">
+          <span>
+            <span className="font-medium text-fg-muted">{SUITE_NAME}</span> — {SUITE_TAGLINE}
+          </span>
+          {MODULES.map((m) => (
+            <span key={m.id}>
+              <span className="font-medium text-fg-muted">{m.name}</span> — {m.tagline}
+            </span>
+          ))}
+        </div>
       </footer>
     </div>
   );

@@ -2,10 +2,14 @@ import { useEffect } from 'react';
 import { Outlet } from 'react-router';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useTrackActiveModule } from '@/hooks/use-active-module';
 import { useGlobalShortcuts } from '@/hooks/use-global-shortcuts';
 import { useHealthMonitor } from '@/hooks/use-health-monitor';
 import { ConnectionDialog } from '@/features/connections/connection-dialog';
 import { QueryLibraryHost } from '@/features/history/library-host';
+import { useEdithStore } from '@/features/edith/edith-store';
+import { RepoDialogHost } from '@/features/edith/repo-dialog';
+import { StatusBoard } from '@/features/edith/status-board';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useSystemStore } from '@/stores/system-store';
 import { useUiStore } from '@/stores/ui-store';
@@ -41,12 +45,25 @@ function useSyncConnections() {
   }, [online]);
 }
 
+/** Loads E.D.I.T.H.'s repository list for the sidebar whenever the API is reachable. */
+function useSyncRepositories() {
+  const online = useSystemStore((s) => s.apiStatus === 'online');
+  useEffect(() => {
+    if (!online) return;
+    const edith = useEdithStore.getState();
+    void edith.loadRepos();
+    void edith.loadInfo();
+  }, [online]);
+}
+
 /** The application frame: sidebar, top bar, workspace tabs, routed content, status bar. */
 export function AppShell() {
   useHealthMonitor();
+  useTrackActiveModule();
   useGlobalShortcuts();
   useAutoCollapseSidebar();
   useSyncConnections();
+  useSyncRepositories();
 
   return (
     <TooltipProvider delayDuration={350} skipDelayDuration={150}>
@@ -65,6 +82,8 @@ export function AppShell() {
       <CommandPalette />
       <ConnectionDialog />
       <QueryLibraryHost />
+      <RepoDialogHost />
+      <StatusBoard />
       <Toaster />
     </TooltipProvider>
   );

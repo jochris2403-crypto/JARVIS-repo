@@ -37,7 +37,7 @@ export const THEMES = [
   {
     id: 'dark',
     label: 'Dark',
-    description: 'The default JARVIS look.',
+    description: 'The default STARK look.',
     mode: 'dark',
     group: 'standard',
     swatch: ['#0e1115', '#3ab8f0'],

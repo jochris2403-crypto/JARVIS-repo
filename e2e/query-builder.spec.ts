@@ -117,8 +117,8 @@ test.describe('visual query builder', () => {
     });
 
     // The connection is still healthy afterwards.
-    await page.getByRole('button', { name: 'Clear', exact: true }).click();
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Clear query' }).click();
+    await page.getByRole('button', { name: 'Clear all', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Clear all' }).click();
     await chooseOption(page.getByLabel('Add table'), 'Tags');
     await page.getByRole('button', { name: 'Run query' }).first().click();
     await expect(results.getByText('3 rows')).toBeVisible();

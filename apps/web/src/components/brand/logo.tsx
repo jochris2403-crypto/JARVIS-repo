@@ -7,8 +7,8 @@ interface LogoMarkProps {
 }
 
 /**
- * The JARVIS mark: a ring around a three-node relation graph — one parent
- * (accent) linked to two children.
+ * The S.T.A.R.K. mark: an arc-reactor ring around a three-node graph — one
+ * parent (accent) linked to two children.
  */
 export function LogoMark({ className, active = false }: LogoMarkProps) {
   return (
@@ -46,10 +46,16 @@ export function LogoMark({ className, active = false }: LogoMarkProps) {
   );
 }
 
-export function Wordmark({ className }: { className?: string }) {
+export function Wordmark({
+  className,
+  children = 'STARK',
+}: {
+  className?: string;
+  children?: string;
+}) {
   return (
     <span className={cn('font-mono text-sm font-semibold tracking-[0.28em] text-fg', className)}>
-      JARVIS
+      {children}
     </span>
   );
 }

@@ -9,7 +9,7 @@ const OFFLINE_INTERVAL_MS = 4_000;
 /**
  * Polls `/api/health` and publishes the result to the system store. Polls more
  * often while offline so recovery is noticed quickly, and notifies the user
- * when connectivity to the JARVIS server changes.
+ * when connectivity to the STARK server changes.
  */
 class HealthMonitor {
   private previous: ApiStatus = 'checking';
@@ -52,13 +52,13 @@ class HealthMonitor {
 
     if (status !== this.previous) {
       if (status === 'offline') {
-        notify('error', 'JARVIS server unreachable', {
+        notify('error', 'STARK server unreachable', {
           description: import.meta.env.DEV
             ? 'Start it with `npm run dev`. Retrying automatically.'
             : 'Retrying automatically.',
         });
       } else if (this.previous === 'offline') {
-        notify('success', 'Reconnected to the JARVIS server');
+        notify('success', 'Reconnected to the STARK server');
       }
       this.previous = status;
     }
