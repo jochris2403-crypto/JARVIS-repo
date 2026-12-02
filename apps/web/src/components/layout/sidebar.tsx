@@ -10,15 +10,17 @@ import {
   Settings,
   type LucideIcon,
 } from 'lucide-react';
+import { APP_TAGLINE } from '@jarvis/shared';
 import type { ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { SETTINGS_PATH } from '@/app/paths';
 import { LogoMark, Wordmark } from '@/components/brand/logo';
 import { Button } from '@/components/ui/button';
-import { EmptyState } from '@/components/ui/empty-state';
 import { Tooltip } from '@/components/ui/tooltip';
 import { ConnectionList } from '@/features/connections/connection-list';
 import { ExplorerList } from '@/features/explorer/explorer-list';
+import { RecentActivity } from '@/features/history/recent-activity';
+import { NewFolderButton, SavedList } from '@/features/saved/saved-list';
 import { cn, modKeyLabel } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useSystemStore } from '@/stores/system-store';
@@ -71,27 +73,14 @@ const SECTIONS: readonly SidebarSection[] = [
     id: 'saved',
     label: 'Saved queries',
     icon: Bookmark,
-    render: () => (
-      <EmptyState
-        size="sm"
-        icon={Bookmark}
-        title="No saved queries"
-        description="Queries you save from the Query Builder are kept here."
-      />
-    ),
+    render: () => <SavedList />,
+    action: () => <NewFolderButton />,
   },
   {
     id: 'recent',
     label: 'Recent activity',
     icon: History,
-    render: () => (
-      <EmptyState
-        size="sm"
-        icon={History}
-        title="No activity yet"
-        description="Queries you run appear here with their status and duration."
-      />
-    ),
+    render: () => <RecentActivity />,
   },
 ];
 
@@ -114,14 +103,18 @@ export function Sidebar() {
 function Brand({ compact = false }: { compact?: boolean }) {
   const checking = useSystemStore((s) => s.apiStatus === 'checking');
   return (
-    <NavLink
-      to="/"
-      aria-label="JARVIS home"
-      className="flex items-center gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-    >
-      <LogoMark active={checking} />
-      {!compact && <Wordmark />}
-    </NavLink>
+    // The name's expansion is always one hover (or keyboard focus) away.
+    <Tooltip content={APP_TAGLINE} side={compact ? 'right' : 'bottom'}>
+      <NavLink
+        to="/"
+        aria-label="JARVIS home"
+        aria-description={APP_TAGLINE}
+        className="flex items-center gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <LogoMark active={checking} />
+        {!compact && <Wordmark />}
+      </NavLink>
+    </Tooltip>
   );
 }
 

@@ -12,7 +12,7 @@
  * so `bg-surface`, `text-fg-muted`, `border-border` etc. follow the theme.
  */
 
-@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+@custom-variant dark (&:where([data-mode='dark'], [data-mode='dark'] *));
 
 :root,
 [data-theme='dark'] {
@@ -38,7 +38,7 @@
   /* Accent — restrained blue/cyan */
   --accent: #3ab8f0;
   --accent-strong: #63c8f5;
-  --accent-muted: rgb(58 184 240 / 0.12);
+  --accent-muted: color-mix(in srgb, var(--accent) 13%, transparent);
   --accent-fg: #03121b;
 
   /* Semantic */
@@ -49,14 +49,16 @@
   --danger: #f0686a;
   --danger-muted: rgb(240 104 106 / 0.12);
 
-  --ring: rgb(58 184 240 / 0.5);
+  /* Derived from --accent so the Marvel themes only need to set the accent. */
+  --ring: color-mix(in srgb, var(--accent) 50%, transparent);
   --grid-dot: rgb(255 255 255 / 0.035);
 
   --elev-overlay: 0 16px 40px -12px rgb(0 0 0 / 0.65), 0 2px 6px rgb(0 0 0 / 0.35);
   --elev-raised: 0 1px 2px rgb(0 0 0 / 0.4);
 }
 
-[data-theme='light'] {
+[data-theme='light'],
+[data-mode='light'] {
   color-scheme: light;
 
   --bg: #f6f7f9;
@@ -90,6 +92,426 @@
 
   --elev-overlay: 0 16px 40px -12px rgb(16 21 27 / 0.18), 0 2px 6px rgb(16 21 27 / 0.06);
   --elev-raised: 0 1px 2px rgb(16 21 27 / 0.06);
+}
+
+/*
+ * Marvel AI themes. Dark themes inherit every token from the default dark
+ * block above and override surfaces, lines, text and accent; `u` builds on the
+ * light block. --accent-muted and --ring derive from --accent automatically.
+ */
+[data-theme='jarvis'] {
+  --bg: #040b13;
+  --surface: #06111c;
+  --surface-raised: #0a1826;
+  --surface-overlay: #0d1d2e;
+  --surface-hover: #102438;
+  --surface-active: #142c44;
+  --border: #12263a;
+  --border-strong: #1c3650;
+  --fg: #e2f4ff;
+  --fg-muted: #8fb2c9;
+  --fg-subtle: #557589;
+  --accent: #36d6ff;
+  --accent-strong: #7ae4ff;
+  --accent-fg: #02141c;
+  --warning: #f2c14e;
+  --grid-dot: rgb(54 214 255 / 0.06);
+}
+
+[data-theme='friday'] {
+  --bg: #0d0a0a;
+  --surface: #141011;
+  --surface-raised: #1b1516;
+  --surface-overlay: #211a1b;
+  --surface-hover: #271e1f;
+  --surface-active: #312526;
+  --border: #2a1f1f;
+  --border-strong: #3b2b2b;
+  --fg: #fbeee9;
+  --fg-muted: #c3a59c;
+  --fg-subtle: #806660;
+  --accent: #ff6a3d;
+  --accent-strong: #ff8f6b;
+  --accent-fg: #1f0a03;
+  --grid-dot: rgb(255 106 61 / 0.05);
+}
+
+[data-theme='edith'] {
+  --bg: #080806;
+  --surface: #0d0c0a;
+  --surface-raised: #13120f;
+  --surface-overlay: #191713;
+  --surface-hover: #1f1c17;
+  --surface-active: #29251d;
+  --border: #221f19;
+  --border-strong: #332e24;
+  --fg: #f6f0e3;
+  --fg-muted: #b8ad94;
+  --fg-subtle: #7a715e;
+  --accent: #ffb020;
+  --accent-strong: #ffc65a;
+  --accent-fg: #1c1200;
+  --warning: #ffd166;
+  --grid-dot: rgb(255 176 32 / 0.05);
+}
+
+[data-theme='vision'] {
+  --bg: #10080e;
+  --surface: #170c14;
+  --surface-raised: #1f111b;
+  --surface-overlay: #261521;
+  --surface-hover: #2d1927;
+  --surface-active: #381f31;
+  --border: #2f1a28;
+  --border-strong: #44263a;
+  --fg: #f7ebf2;
+  --fg-muted: #c6a1b6;
+  --fg-subtle: #866478;
+  --accent: #2fd59a;
+  --accent-strong: #66e3b6;
+  --accent-fg: #03170f;
+  --warning: #ffd23f;
+  --danger: #ff5c7a;
+  --grid-dot: rgb(255 210 63 / 0.04);
+}
+
+[data-theme='karen'] {
+  --bg: #070b18;
+  --surface: #0a1022;
+  --surface-raised: #0f172d;
+  --surface-overlay: #131c36;
+  --surface-hover: #18223f;
+  --surface-active: #1e2a4d;
+  --border: #19223c;
+  --border-strong: #263254;
+  --fg: #eaeefb;
+  --fg-muted: #9ba6c8;
+  --fg-subtle: #5f6a8b;
+  --accent: #ff4655;
+  --accent-strong: #ff7580;
+  --accent-fg: #ffffff;
+  --danger: #ff8a5c;
+  --grid-dot: rgb(255 70 85 / 0.045);
+}
+
+[data-theme='ultron'] {
+  --bg: #060607;
+  --surface: #0b0b0d;
+  --surface-raised: #111114;
+  --surface-overlay: #17171b;
+  --surface-hover: #1c1c21;
+  --surface-active: #25252b;
+  --border: #1f1f24;
+  --border-strong: #2e2e35;
+  --fg: #ececf0;
+  --fg-muted: #a1a1ab;
+  --fg-subtle: #65656f;
+  --accent: #ff2e3b;
+  --accent-strong: #ff5d67;
+  --accent-fg: #ffffff;
+  --danger: #ff8b3d;
+  --grid-dot: rgb(255 46 59 / 0.05);
+}
+
+[data-theme='dum-e'] {
+  --bg: #0c0d0b;
+  --surface: #121411;
+  --surface-raised: #181a16;
+  --surface-overlay: #1e211c;
+  --surface-hover: #242821;
+  --surface-active: #2d3229;
+  --border: #252922;
+  --border-strong: #353b30;
+  --fg: #eef2e6;
+  --fg-muted: #a9b29a;
+  --fg-subtle: #6c7461;
+  --accent: #a8e22f;
+  --accent-strong: #c0ef5f;
+  --accent-fg: #121a00;
+  --success: #3ecfb0;
+  --grid-dot: rgb(168 226 47 / 0.045);
+}
+
+[data-theme='u'] {
+  --bg: #efece6;
+  --surface: #f4f2ee;
+  --surface-raised: #fbfaf8;
+  --surface-overlay: #fbfaf8;
+  --surface-hover: #e8e4dc;
+  --surface-active: #ded9ce;
+  --border: #dcd6ca;
+  --border-strong: #c6beaf;
+  --fg: #1b1813;
+  --fg-muted: #5a5246;
+  --fg-subtle: #8d8475;
+  --accent: #e2570f;
+  --accent-strong: #c2470a;
+  --accent-muted: color-mix(in srgb, var(--accent) 11%, transparent);
+  --accent-fg: #ffffff;
+  --ring: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* Variants of the AI themes (Karen deliberately has none). Light variants build on the light block. */
+
+[data-theme='jarvis-light'] {
+  --bg: #eef4f8;
+  --surface: #f5f9fc;
+  --surface-raised: #ffffff;
+  --surface-overlay: #ffffff;
+  --surface-hover: #e3edf4;
+  --surface-active: #d8e5ee;
+  --border: #d6e2ea;
+  --border-strong: #bccdd9;
+  --fg: #0b1a26;
+  --fg-muted: #47606f;
+  --fg-subtle: #7d93a1;
+  --accent: #0b8fc0;
+  --accent-strong: #08739b;
+  --accent-fg: #ffffff;
+  --accent-muted: color-mix(in srgb, var(--accent) 11%, transparent);
+  --ring: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+[data-theme='jarvis-mk3'] {
+  --bg: #0f0707;
+  --surface: #160a0a;
+  --surface-raised: #1e0e0e;
+  --surface-overlay: #251212;
+  --surface-hover: #2d1515;
+  --surface-active: #381a1a;
+  --border: #2e1616;
+  --border-strong: #442020;
+  --fg: #fbeeea;
+  --fg-muted: #c9a29b;
+  --fg-subtle: #876660;
+  --accent: #f2b632;
+  --accent-strong: #f7ca63;
+  --accent-fg: #1d1300;
+  --danger: #ff6b5e;
+  --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+[data-theme='friday-light'] {
+  --bg: #f8f1ee;
+  --surface: #fbf6f4;
+  --surface-raised: #ffffff;
+  --surface-overlay: #ffffff;
+  --surface-hover: #f1e6e1;
+  --surface-active: #e9dad3;
+  --border: #ead9d2;
+  --border-strong: #d9c2b8;
+  --fg: #1f1310;
+  --fg-muted: #6a4f47;
+  --fg-subtle: #9c827a;
+  --accent: #d9481c;
+  --accent-strong: #b93a12;
+  --accent-fg: #ffffff;
+  --accent-muted: color-mix(in srgb, var(--accent) 11%, transparent);
+  --ring: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+[data-theme='friday-midnight'] {
+  --bg: #000000;
+  --surface: #070505;
+  --surface-raised: #0e0a0a;
+  --surface-overlay: #141010;
+  --surface-hover: #1a1414;
+  --surface-active: #241b1b;
+  --border: #1c1515;
+  --border-strong: #2c2121;
+  --fg: #fff4f0;
+  --fg-muted: #c4a49a;
+  --fg-subtle: #7d655e;
+  --accent: #ff7a4d;
+  --accent-strong: #ff9d7a;
+  --accent-fg: #1f0a03;
+  --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+[data-theme='edith-light'] {
+  --bg: #f7f3ea;
+  --surface: #fbf8f1;
+  --surface-raised: #ffffff;
+  --surface-overlay: #ffffff;
+  --surface-hover: #efe8d9;
+  --surface-active: #e6dcc8;
+  --border: #e5dccb;
+  --border-strong: #d2c5ac;
+  --fg: #1d180d;
+  --fg-muted: #5f5640;
+  --fg-subtle: #948a72;
+  --accent: #b87400;
+  --accent-strong: #9a6100;
+  --accent-fg: #ffffff;
+  --accent-muted: color-mix(in srgb, var(--accent) 11%, transparent);
+  --ring: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+[data-theme='edith-tactical'] {
+  --bg: #0b0d08;
+  --surface: #10130c;
+  --surface-raised: #161a11;
+  --surface-overlay: #1b2015;
+  --surface-hover: #21271a;
+  --surface-active: #2a3121;
+  --border: #222819;
+  --border-strong: #323a26;
+  --fg: #eef2e3;
+  --fg-muted: #a9b293;
+  --fg-subtle: #6d755c;
+  --accent: #ffb020;
+  --accent-strong: #ffc65a;
+  --accent-fg: #1c1200;
+  --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+[data-theme='vision-light'] {
+  --bg: #f6eff3;
+  --surface: #faf5f8;
+  --surface-raised: #ffffff;
+  --surface-overlay: #ffffff;
+  --surface-hover: #efe3ea;
+  --surface-active: #e6d5df;
+  --border: #e6d6df;
+  --border-strong: #d4bccb;
+  --fg: #1e0f19;
+  --fg-muted: #66485a;
+  --fg-subtle: #98798b;
+  --accent: #0f9e6c;
+  --accent-strong: #0b8159;
+  --accent-fg: #ffffff;
+  --accent-muted: color-mix(in srgb, var(--accent) 11%, transparent);
+  --ring: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+[data-theme='vision-mind-stone'] {
+  --bg: #14070a;
+  --surface: #1c0a0e;
+  --surface-raised: #250e13;
+  --surface-overlay: #2d1218;
+  --surface-hover: #35151c;
+  --surface-active: #421a23;
+  --border: #36161d;
+  --border-strong: #4d2029;
+  --fg: #fcedef;
+  --fg-muted: #d0a2aa;
+  --fg-subtle: #8c636a;
+  --accent: #ffd23f;
+  --accent-strong: #ffe07a;
+  --accent-fg: #1d1600;
+  --danger: #ff8a5c;
+  --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+[data-theme='ultron-light'] {
+  --bg: #f1f1f3;
+  --surface: #f7f7f9;
+  --surface-raised: #ffffff;
+  --surface-overlay: #ffffff;
+  --surface-hover: #e7e7eb;
+  --surface-active: #dcdce2;
+  --border: #dedee3;
+  --border-strong: #c7c7cf;
+  --fg: #121216;
+  --fg-muted: #55555f;
+  --fg-subtle: #8a8a94;
+  --accent: #d91c2a;
+  --accent-strong: #b8121f;
+  --accent-fg: #ffffff;
+  --danger: #c2410c;
+  --accent-muted: color-mix(in srgb, var(--accent) 11%, transparent);
+  --ring: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+[data-theme='ultron-vibranium'] {
+  --bg: #07070c;
+  --surface: #0c0c14;
+  --surface-raised: #12121d;
+  --surface-overlay: #181826;
+  --surface-hover: #1d1d2e;
+  --surface-active: #26263b;
+  --border: #1e1e2f;
+  --border-strong: #2d2d45;
+  --fg: #ecebf7;
+  --fg-muted: #a3a1c2;
+  --fg-subtle: #66647f;
+  --accent: #9b7bff;
+  --accent-strong: #b9a3ff;
+  --accent-fg: #0d0626;
+  --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+[data-theme='dum-e-light'] {
+  --bg: #f2f4ee;
+  --surface: #f7f9f3;
+  --surface-raised: #ffffff;
+  --surface-overlay: #ffffff;
+  --surface-hover: #e8ecdf;
+  --surface-active: #dde3d1;
+  --border: #dde2d2;
+  --border-strong: #c5ccb6;
+  --fg: #151a0e;
+  --fg-muted: #535c43;
+  --fg-subtle: #868f75;
+  --accent: #5e8a00;
+  --accent-strong: #4d7200;
+  --accent-fg: #ffffff;
+  --accent-muted: color-mix(in srgb, var(--accent) 11%, transparent);
+  --ring: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+[data-theme='dum-e-blueprint'] {
+  --bg: #071427;
+  --surface: #0a1a31;
+  --surface-raised: #0e213c;
+  --surface-overlay: #122847;
+  --surface-hover: #163052;
+  --surface-active: #1c3a62;
+  --border: #17304f;
+  --border-strong: #224268;
+  --fg: #e8f0ff;
+  --fg-muted: #9db1d3;
+  --fg-subtle: #5f7599;
+  --accent: #c6f432;
+  --accent-strong: #d8fa6e;
+  --accent-fg: #142000;
+  --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+[data-theme='u-dark'] {
+  --bg: #0e0c0a;
+  --surface: #15120f;
+  --surface-raised: #1c1814;
+  --surface-overlay: #221d18;
+  --surface-hover: #29231d;
+  --surface-active: #332b23;
+  --border: #2a241e;
+  --border-strong: #3b332a;
+  --fg: #f6f0e8;
+  --fg-muted: #b9ab98;
+  --fg-subtle: #7a6e5f;
+  --accent: #ff6a1f;
+  --accent-strong: #ff8b4f;
+  --accent-fg: #1f0b00;
+  --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+[data-theme='u-midnight'] {
+  --bg: #000000;
+  --surface: #060606;
+  --surface-raised: #0d0d0d;
+  --surface-overlay: #131313;
+  --surface-hover: #1a1a1a;
+  --surface-active: #232323;
+  --border: #1b1b1b;
+  --border-strong: #2b2b2b;
+  --fg: #f5f5f5;
+  --fg-muted: #a8a8a8;
+  --fg-subtle: #6b6b6b;
+  --accent: #ff6a1f;
+  --accent-strong: #ff8b4f;
+  --accent-fg: #1f0b00;
+  --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
 @theme inline {
@@ -202,6 +624,18 @@
 
 @utility text-balance {
   text-wrap: balance;
+}
+
+/* Live query results: a changed cell or new row glows, then settles. */
+@keyframes jarvis-flash {
+  from {
+    background-color: var(--flash-color, var(--accent-muted));
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  to {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
 }
 
 @keyframes jarvis-spin {

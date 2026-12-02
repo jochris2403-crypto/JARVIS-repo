@@ -298,11 +298,48 @@ describe.skipIf(!mysql)('with a live MySQL server', () => {
       expect(byConstraint('fk_ct_contact')).toMatchObject({ cardinality: 'many-to-one' });
     });
 
-    it('reads routines and triggers', () => {
-      expect(schema.routines).toEqual([{ name: 'full_name', type: 'function' }]);
-      expect(schema.triggers).toEqual([
-        expect.objectContaining({ name: 'trg_contact_audit', timing: 'AFTER', event: 'INSERT' }),
+    it('reads routines with parameters, return types and characteristics', () => {
+      expect(schema.routines.map((r) => [r.name, r.type])).toEqual([
+        ['contacts_by_status', 'procedure'],
+        ['full_name', 'function'],
       ]);
+      expect(schema.routines[0]).toMatchObject({
+        parameters: [
+          { name: 'wanted', mode: 'IN', dataType: 'varchar(10)' },
+          { name: 'matched', mode: 'OUT', dataType: 'int' },
+        ],
+        returns: null,
+        dataAccess: 'READS SQL DATA',
+        comment: 'Counts contacts with the given status',
+      });
+      expect(schema.routines[1]).toMatchObject({
+        parameters: [
+          { name: 'first_name', mode: 'IN', dataType: 'varchar(80)' },
+          { name: 'last_name', mode: 'IN', dataType: 'varchar(80)' },
+        ],
+        returns: 'varchar(161)',
+        deterministic: true,
+      });
+    });
+
+    it('reads triggers', () => {
+      expect(schema.triggers).toEqual([
+        expect.objectContaining({
+          name: 'trg_contact_audit',
+          timing: 'AFTER',
+          event: 'INSERT',
+          actionOrder: 1,
+        }),
+      ]);
+    });
+
+    it('reads CHECK constraints and table statistics', () => {
+      expect(tableNamed('OrderItems').checks).toEqual([
+        { name: 'chk_item_quantity', clause: expect.stringContaining('quantity'), enforced: true },
+      ]);
+      expect(tableNamed('ContactDetails').checks).toEqual([]);
+      expect(tableNamed('ContactDetails').autoIncrement).toBeGreaterThan(1);
+      expect(tableNamed('ActiveContacts')).toMatchObject({ autoIncrement: null, checks: [] });
     });
   });
 

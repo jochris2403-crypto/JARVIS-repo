@@ -12,6 +12,15 @@ import { createApiRouter } from './routes/index.js';
 import { LoginThrottle, type SessionAuth } from './security/session-auth.js';
 import type { ConnectionService } from './services/connection.service.js';
 import type { QueryService } from './services/query.service.js';
+import type { ExportService } from './services/export.service.js';
+import type { SqlService } from './services/sql.service.js';
+import type { StructureService } from './services/structure.service.js';
+import type { ManageService } from './services/manage.service.js';
+import type { RowChangesService } from './services/row-changes.service.js';
+import type { SchemaObjectService } from './services/schema-object.service.js';
+import type { HistoryService } from './services/history.service.js';
+import type { SavedQueryService } from './services/saved-query.service.js';
+import type { OverviewService } from './services/overview.service.js';
 
 export interface AppDeps {
   config: Pick<ServerConfig, 'allowedOrigins' | 'env'> &
@@ -20,6 +29,15 @@ export interface AppDeps {
   version: string;
   connectionService: ConnectionService;
   queryService: QueryService;
+  schemaObjectService: SchemaObjectService;
+  exportService: ExportService;
+  sqlService: SqlService;
+  structureService: StructureService;
+  manageService: ManageService;
+  rowChangesService: RowChangesService;
+  historyService: HistoryService;
+  savedQueryService: SavedQueryService;
+  overviewService: OverviewService;
   startedAt?: number;
   /** Directory of the built web app. When present it is served with an SPA fallback. */
   staticDir?: string;
@@ -34,6 +52,15 @@ export function createApp({
   version,
   connectionService,
   queryService,
+  schemaObjectService,
+  exportService,
+  sqlService,
+  structureService,
+  manageService,
+  rowChangesService,
+  historyService,
+  savedQueryService,
+  overviewService,
   startedAt = Date.now(),
   staticDir,
   auth,
@@ -69,6 +96,15 @@ export function createApp({
       startedAt,
       connectionService,
       queryService,
+      schemaObjectService,
+      exportService,
+      sqlService,
+      structureService,
+      manageService,
+      rowChangesService,
+      historyService,
+      savedQueryService,
+      overviewService,
       auth,
       loginThrottle,
     }),

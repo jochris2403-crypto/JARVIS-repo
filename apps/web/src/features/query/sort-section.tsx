@@ -4,13 +4,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { useQueryStore } from '@/stores/query-store';
 import { decodeOperand, encodeOperand, move, newId, type SortPick } from './model';
 import { Hint, OperandSelect, RemoveButton, Section } from './parts';
+import { useBuilderScope } from './scope';
 
 export function SortSection({ schema, hasIssue }: { schema: DatabaseSchema; hasIssue: boolean }) {
-  const state = useQueryStore((s) => s.builder);
-  const update = useQueryStore((s) => s.update);
+  const { state, update } = useBuilderScope();
 
   const patch = (id: string, changes: Partial<SortPick>) =>
     update((b) => ({
@@ -45,6 +44,7 @@ export function SortSection({ schema, hasIssue }: { schema: DatabaseSchema; hasI
               schema={schema}
               state={state}
               includeAggregates
+              computed="window"
               placeholder="Column…"
               className="flex-1"
             />

@@ -19,8 +19,8 @@ export interface QueryController {
 }
 
 /**
- * Endpoints for the visual query builder. They accept a QuerySpec only —
- * there is deliberately no way to submit SQL text.
+ * Endpoints for the visual query builder. They accept a QuerySpec only; typed SQL
+ * goes through the separate, guarded endpoint in sql.controller.ts.
  */
 export function createQueryController(service: QueryService): QueryController {
   return {

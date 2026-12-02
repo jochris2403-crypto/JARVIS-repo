@@ -86,17 +86,19 @@ A **connection profile** is a saved set of MySQL settings. The password is write
 }
 ```
 
-| Method & path                                     | Body                                 | Response                                                | Notes                                                                                                                                           |
-| ------------------------------------------------- | ------------------------------------ | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /connections`                                | —                                    | `{ connections: Profile[] }`                            |                                                                                                                                                 |
-| `POST /connections`                               | settings + `password`                | `201` Profile                                           | `409 CONFLICT` on duplicate name (case-insensitive)                                                                                             |
-| `PUT /connections/:id`                            | settings + optional `password`       | Profile                                                 | Omitted password keeps the stored one; `""` clears it. Closes the open session if host, port, user, database, SSL, timeout or password changed. |
-| `DELETE /connections/:id`                         | —                                    | `{ deleted: true }`                                     | Closes the session first. Changes nothing on the MySQL server.                                                                                  |
-| `POST /connections/test`                          | settings + optional `password`, `id` | `{ ok, serverVersion, authenticatedAs, latencyMs }`     | Does not save. With `id` and no password, the stored password is used. `502 DB_CONNECTION_FAILED` with an actionable message on failure.        |
-| `POST /connections/:id/connect`                   | —                                    | Profile (`connected: true`)                             | Opens a verified pool, replacing any existing one.                                                                                              |
-| `POST /connections/:id/disconnect`                | —                                    | Profile (`connected: false`)                            | Idempotent.                                                                                                                                     |
-| `GET /connections/:id/databases`                  | —                                    | `{ databases: [{ name, charset, collation, system }] }` | `409 NOT_CONNECTED` if not open.                                                                                                                |
-| `GET /connections/:id/databases/:database/schema` | —                                    | `DatabaseSchema`                                        | `404` if the database does not exist.                                                                                                           |
+| Method & path                                                      | Body                                 | Response                                                | Notes                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------ | ------------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /connections`                                                 | —                                    | `{ connections: Profile[] }`                            |                                                                                                                                                                                                                              |
+| `POST /connections`                                                | settings + `password`                | `201` Profile                                           | `409 CONFLICT` on duplicate name (case-insensitive)                                                                                                                                                                          |
+| `PUT /connections/:id`                                             | settings + optional `password`       | Profile                                                 | Omitted password keeps the stored one; `""` clears it. Closes the open session if host, port, user, database, SSL, timeout or password changed.                                                                              |
+| `DELETE /connections/:id`                                          | —                                    | `{ deleted: true }`                                     | Closes the session first. Changes nothing on the MySQL server.                                                                                                                                                               |
+| `POST /connections/test`                                           | settings + optional `password`, `id` | `{ ok, serverVersion, authenticatedAs, latencyMs }`     | Does not save. With `id` and no password, the stored password is used. `502 DB_CONNECTION_FAILED` with an actionable message on failure.                                                                                     |
+| `POST /connections/:id/connect`                                    | —                                    | Profile (`connected: true`)                             | Opens a verified pool, replacing any existing one.                                                                                                                                                                           |
+| `POST /connections/:id/disconnect`                                 | —                                    | Profile (`connected: false`)                            | Idempotent.                                                                                                                                                                                                                  |
+| `GET /connections/:id/databases`                                   | —                                    | `{ databases: [{ name, charset, collation, system }] }` | `409 NOT_CONNECTED` if not open.                                                                                                                                                                                             |
+| `GET /connections/:id/databases/:database/schema`                  | —                                    | `DatabaseSchema`                                        | `404` if the database does not exist.                                                                                                                                                                                        |
+| `GET /connections/:id/databases/:database/objects/:kind/:name/ddl` | —                                    | `{ kind, name, ddl }`                                   | `kind` ∈ `table`, `view`, `procedure`, `function`, `trigger`. `ddl` is the `SHOW CREATE` statement, or `null` when MySQL hides it from this account (privileges). `404` unless the object exists in the introspected schema. |
+| `POST /connections/:id/databases/:database/tables/:table/count`    | —                                    | `{ table, rows, durationMs }`                           | Exact `COUNT(*)` of a table or view, under the query time limit (`504 QUERY_TIMEOUT`); cancelled if the request is aborted. `rows` is a string above 2^53.                                                                   |
 
 "settings" = `name`, `host`, `port`, `user`, `database?`, `ssl`, `connectTimeoutMs`, `readOnly`.
 
@@ -134,13 +136,17 @@ Relationships come only from declared `FOREIGN KEY` constraints (`source: "forei
 
 ## Visual queries
 
-The query builder never sends SQL. It sends a **QuerySpec** (schema: `packages/shared/src/schemas/query.ts`); the server validates it against the introspected schema and compiles it. There is no endpoint that accepts SQL text.
+The visual builder never sends SQL. It sends a **QuerySpec** (schema: `packages/shared/src/schemas/query.ts`); the server validates it against the introspected schema and compiles it. Typed SQL has its own guarded endpoint, described under [Typed SQL](#typed-sql).
 
-| Method & path                                             | Body                                      | Response                                                |
-| --------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------- |
-| `POST /connections/:id/databases/:database/query/compile` | `QuerySpec`                               | `{ sql, params, displaySql }` — nothing is executed     |
-| `POST /connections/:id/databases/:database/query/execute` | `{ query: QuerySpec, executionId: uuid }` | `QueryResult`                                           |
-| `POST /query-executions/:executionId/cancel`              | —                                         | `{ cancelled: boolean }` (`false` if it is not running) |
+| Method & path                                             | Body                                                                              | Response                                                                                                                                                                                                                    |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /connections/:id/databases/:database/query/compile` | `QuerySpec`                                                                       | `{ sql, params, displaySql }` — nothing is executed                                                                                                                                                                         |
+| `POST /connections/:id/databases/:database/query/execute` | `{ query: QuerySpec, executionId: uuid }`                                         | `QueryResult`                                                                                                                                                                                                               |
+| `POST /query-executions/:executionId/cancel`              | —                                                                                 | `{ cancelled: boolean }` (`false` if it is not running)                                                                                                                                                                     |
+| `POST /connections/:id/databases/:database/exports`       | `{ query: QuerySpec, format: "csv" \| "json", scope: "page" \| "all", fileName }` | `{ url, expiresAt }` — validates and compiles the spec; `url` is a one-time link valid for 60 s                                                                                                                             |
+| `GET /exports/:token`                                     | —                                                                                 | The file, streamed. `scope: "all"` ignores LIMIT/OFFSET and writes every matching row (up to 1,000,000) in the spec's order. `409` if this connection already has an export running; `404` if the link was used or expired. |
+
+**Exports.** Rows are streamed from a server-side prepared statement with backpressure, so memory stays flat. CSV: RFC 4180 quoting, UTF-8 with BOM, CRLF, header row; NULL is an empty unquoted field and an empty string is `""`. JSON: an array of objects; decimals and big integers stay strings. Binary values are hex; JSON columns stay JSON. If the client disconnects, the statement is killed and its connection discarded; an error after the download has started aborts it (a truncated file never looks complete). `Content-Disposition` carries an ASCII fallback name and an RFC 5987 UTF-8 name.
 
 ```jsonc
 // QuerySpec
@@ -168,7 +174,29 @@ The query builder never sends SQL. It sends a **QuerySpec** (schema: `packages/s
 // in / notIn use "values": […];  between / notBetween use "range": [a, b];  isNull / isNotNull take nothing.
 ```
 
-Operators: `eq neq gt gte lt lte like notLike regexp in notIn between notBetween isNull isNotNull`.
+## Typed SQL
+
+`POST /connections/:id/databases/:database/sql/execute` with body `{ sql, executionId: uuid, confirmWrite?: boolean }` runs **one** statement typed by the user (schema: `packages/shared/src/schemas/sql.ts`). Cancel it with `POST /query-executions/:executionId/cancel`.
+
+- The statement is classified by `classifySql()` (shared with the client). Deny by default: only `SELECT` (except `INTO OUTFILE`/`DUMPFILE`), `TABLE`, `VALUES`, `SHOW`, `DESC`/`DESCRIBE`, and `WITH`/`EXPLAIN` with no `INSERT`/`UPDATE`/`DELETE`/`REPLACE` count as reads. Everything else is a write.
+- A write without `confirmWrite: true` → `428 CONFIRMATION_REQUIRED`, `details: { statement, warnings }` (e.g. "no WHERE clause"). On a read-only connection any write → `403 READ_ONLY`, confirmed or not.
+- `400 BAD_REQUEST` for several statements separated by `;` (a trailing `;` is fine; `CREATE` routine/trigger bodies are allowed), transaction control (`BEGIN`, `COMMIT`, `LOCK TABLES`…), session `SET`, `USE` and `DELIMITER`.
+- MySQL errors → `400 DB_QUERY_FAILED` with `details.mysqlCode`; time limit and cancellation as for visual queries.
+
+```jsonc
+// SqlResult: a statement that returned rows
+{ "kind": "rows", "statement": "SELECT", "columns": [/* as QueryResult */], "rows": [[1, "Asha"]],
+  "rowCount": 1, "truncated": false /* true: more than 1,000 rows, the rest were not read */,
+  "resultSets": 1, "durationMs": 3 }
+// …or one that changed something / returned none
+{ "kind": "ok", "statement": "UPDATE", "affectedRows": 3, "changedRows": 2 /* UPDATE only, else null */,
+  "insertId": null, "warningCount": 0, "info": "Rows matched: 3  Changed: 2  Warnings: 0",
+  "schemaChanged": false /* true after DDL or CALL: reload the schema */, "durationMs": 5 }
+```
+
+Operators: `eq neq gt gte lt lte like notLike regexp contains notContains startsWith endsWith in notIn between notBetween isNull isNotNull`.
+
+`contains`, `notContains`, `startsWith` and `endsWith` match the value **literally**: the server escapes `%`, `_` and its escape character and emits `LIKE ? ESCAPE '!'`, which behaves the same under every SQL mode (including `NO_BACKSLASH_ESCAPES`). `like` / `notLike` take a raw LIKE pattern.
 Aggregates: `COUNT SUM AVG MIN MAX GROUP_CONCAT STDDEV_POP STDDEV_SAMP VAR_POP VAR_SAMP BIT_AND BIT_OR BIT_XOR` (`distinct` where MySQL allows it; `separator` for `GROUP_CONCAT`).
 
 ```jsonc
@@ -196,4 +224,73 @@ Cell values: numbers are numbers when exactly representable; `DECIMAL`, out-of-r
 
 Errors: `422 VALIDATION_FAILED` (unknown table/column, malformed spec), `400 DB_QUERY_FAILED` (MySQL rejected it; `details.mysqlCode`), `504 QUERY_TIMEOUT`, `409 QUERY_CANCELLED`, `409 NOT_CONNECTED`. A request aborted by the client cancels its query.
 
-_Data and structure endpoints are added — and documented here — as their phases land._
+## Advanced visual queries
+
+The QuerySpec (`packages/shared/src/schemas/query.ts`, function lists in `query-functions.ts`) gained optional parts; existing specs are unchanged.
+
+- **Computed SELECT items** (alias required): expression trees of columns, literals and whitelisted functions (string, numeric, date, `CAST`), arithmetic, `CASE WHEN … THEN … ELSE … END`, window functions (`ROW_NUMBER RANK DENSE_RANK LAG LEAD` and aggregates `OVER (PARTITION BY … ORDER BY …)`), and JSON extraction (`$.a.b[0]` paths, validated).
+- **Operands:** an expression, and an output-column name (ORDER BY only).
+- **Conditions:** `subquery` for `IN`/`NOT IN`; `exists` (with `not`) and `jsonContains` condition kinds. Subqueries are nested specs, optionally correlated by equality column pairs.
+- **Top level:** `with` (non-recursive CTEs, usable as table sources) and `union` (`UNION` / `UNION ALL`, column counts validated).
+- Function names, CAST types, window functions, JSON paths and `DATE_FORMAT` formats come only from fixed lists; values, paths and formats are bound parameters. Window functions and CTEs are refused with an explanation on servers older than MySQL 8.0 / MariaDB 10.2 (the connection's `serverVersion`). Bound values are passed in SQL-text order.
+
+## Record changes (Data Explorer editing)
+
+Schema: `packages/shared/src/schemas/row-changes.ts`. Rows are identified by `rowIdentity(table)`: the primary key, else a NOT NULL unique key.
+
+`POST /connections/:id/databases/:database/tables/:table/changes/preview` with `{ changes }` (at most 500 changes, 1,000 keys each):
+
+```jsonc
+// a change
+{ "kind": "insert", "id": "c1", "values": { "name": "Ada", "country": null } }
+{ "kind": "update", "id": "c2", "keys": [{ "id": 1 }], "values": { "name": "Ada Lovelace" } }
+{ "kind": "delete", "id": "c3", "keys": [{ "id": 2 }, { "id": 3 }] }
+// a value: string | number | boolean | null | { "hex": "0aff" } | { "default": true }
+
+// response
+{ "table": "customers", "durationMs": 4, "warnings": [],
+  "statements": [{ "changeId": "c2", "kind": "update", "sql": "UPDATE … WHERE `id` = ?", "displaySql": "UPDATE … WHERE `id` = 1",
+                   "requestedRows": 1, "matchedRows": 1, "cascades": [], "warnings": [] }] }
+```
+
+Warnings cover rows that vanished or match only partly, duplicate keys on insert, ON DELETE CASCADE / SET NULL / RESTRICT child counts (one level, same database), NOT NULL columns without a default, non-transactional engines and triggers.
+
+`POST …/changes/apply` with `{ changes, expected: number[] /* the preview's counts */, confirm: true, executionId }` → `{ results: [{ changeId, kind, affectedRows, changedRows, insertId }], durationMs }`. All changes run in one transaction; each change's rows are re-counted `FOR UPDATE` first. Errors: `428 CONFIRMATION_REQUIRED`, `403 READ_ONLY` (both endpoints), `400` for views and tables without a usable key, `409 CONFLICT { changeId, changeIndex, expected, actual }` when counts changed, `400 DB_QUERY_FAILED` naming the change (duplicate key, foreign key 1451/1452, too long…). Every failure rolls back. Aborting the request kills the statement and rolls back.
+
+## Table structure
+
+Schema: `packages/shared/src/schemas/structure.ts`.
+
+- `POST /connections/:id/databases/:database/structure/preview` with `{ change }` → `{ statements: string[], risk: "safe" | "caution" | "destructive", explanations: string[], table: string | null }` (`table` is the name after the change; null for a drop).
+- `POST …/structure/apply` with `{ change, confirm: true, expectedStatements?: string[] }` → `{ statements, table, warningCount, durationMs }`. The server regenerates the SQL from the current schema; if it differs from `expectedStatements` it answers `409` with the new SQL in `details.statements`.
+
+`change.kind`: `createTable renameTable dropTable addColumn modifyColumn renameColumn dropColumn setPrimaryKey dropPrimaryKey addIndex dropIndex addForeignKey dropForeignKey dropCheck`. Column types are validated against a whitelist grammar (ENUM/SET values escaped); defaults are escaped literals or a small set of expressions (`CURRENT_TIMESTAMP`, …).
+
+Errors: `422` invalid change, `404` unknown table/column/index, `409` name clash or stale preview, `428` not confirmed, `403 READ_ONLY`, `400 DB_QUERY_FAILED`. The server schema cache is cleared after every apply, successful or not.
+
+## Database management
+
+Schema: `packages/shared/src/schemas/manage.ts`.
+
+- `GET /connections/:id/manage/databases` → `{ databases: ManagedDatabase[] }` (table/view/routine/trigger counts, size, charset, collation).
+- `GET /connections/:id/manage/charsets` → available character sets and collations.
+- `POST /connections/:id/manage/preview` with `{ operation }` → `{ action, statements, risk, summary, consequences, typedConfirmation, database }`.
+- `POST /connections/:id/manage/apply` with `{ operation, confirm: true, confirmText? }` → `{ action, statements, database, name, warningCount, durationMs }`. `confirmText` must equal the name when `typedConfirmation` is set.
+
+`operation.action`: `createDatabase dropDatabase truncateTable copyTable createView renameView dropView createRoutine dropRoutine createTrigger dropTrigger`. System databases and the connection's own default database cannot be dropped. A view body must be exactly one read-only SELECT.
+
+Errors: `403 READ_ONLY` / `FORBIDDEN`, `428 CONFIRMATION_REQUIRED`, `409 CONFLICT`, `404`, `422`, `400 DB_QUERY_FAILED` with `details.errno` and `details.requiredPrivilege` when MySQL names a missing privilege.
+
+## Database overview
+
+`GET /connections/:id/databases/:database/overview` → server version and uptime, database size (data vs index), largest tables, row estimates, tables without a primary key, foreign-key counts, engines and collations in use, object counts and readable `SHOW GLOBAL STATUS` values. Each section is read separately; sections the account may not read are listed in `unavailable` instead of failing the request.
+
+## Query history and saved queries
+
+Stored in the JARVIS data directory (`query-history.jsonl`, `saved-queries.json`), not in MySQL. Never contain passwords (masked before storage) or result rows.
+
+- `GET /history?connectionId&database&status&mode&search&limit`, `POST /history` (one finished, failed or cancelled run: connection, database, mode, SQL, builder state for visual runs, duration, row count or error), `DELETE /history[?connectionId]`, `DELETE /history/:entryId`. Capped at 500 entries per connection.
+- `GET /saved-queries` (folders and queries), `POST /saved-queries`, `PATCH /saved-queries/:queryId` (rename, describe, move, update), `POST /saved-queries/:queryId/duplicate`, `DELETE /saved-queries/:queryId`.
+- `POST /saved-query-folders`, `PATCH /saved-query-folders/:folderId`, `DELETE /saved-query-folders/:folderId` (its queries move out, they are not deleted).
+
+Visual queries store the builder state as `{ version, state }` beside the SQL text.

@@ -10,6 +10,13 @@ export function WorkspaceTabs() {
   return (
     <nav
       aria-label="Workspaces"
+      // At large interface scales the tabs overflow: let a plain mouse wheel scroll them sideways.
+      onWheel={(e) => {
+        const nav = e.currentTarget;
+        if (nav.scrollWidth > nav.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          nav.scrollLeft += e.deltaY;
+        }
+      }}
       className="flex h-9 shrink-0 items-stretch gap-0.5 overflow-x-auto border-b border-border bg-surface px-2 [scrollbar-width:none]"
     >
       {WORKSPACES.map((workspace) => {

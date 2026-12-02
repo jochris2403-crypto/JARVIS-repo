@@ -1,11 +1,13 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import type {
+  CheckConstraintInfo,
   ColumnInfo,
   DatabaseInfo,
   DatabaseSchema,
   ForeignKeyInfo,
   IndexInfo,
   RoutineInfo,
+  RoutineParameter,
   TableInfo,
   TriggerInfo,
 } from '@jarvis/shared';
@@ -23,7 +25,7 @@ const INTROSPECTION_TIMEOUT_MS = 30_000;
  * in upper case while MariaDB and 5.7 do not.
  */
 
-async function query(pool: Pool, sql: string, params: unknown[] = []): Promise<RowDataPacket[]> {
+async function rawQuery(pool: Pool, sql: string, params: unknown[]): Promise<RowDataPacket[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -34,10 +36,42 @@ async function query(pool: Pool, sql: string, params: unknown[] = []): Promise<R
   try {
     const [rows] = await Promise.race([pool.query<RowDataPacket[]>(sql, params), timeout]);
     return rows;
-  } catch (error) {
-    throw toQueryError(error);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function query(pool: Pool, sql: string, params: unknown[] = []): Promise<RowDataPacket[]> {
+  try {
+    return await rawQuery(pool, sql, params);
+  } catch (error) {
+    throw error instanceof AppError ? error : toQueryError(error);
+  }
+}
+
+/** MySQL error codes meaning "this server has no such metadata table or column". */
+const MISSING_METADATA_CODES = new Set([
+  'ER_UNKNOWN_TABLE',
+  'ER_NO_SUCH_TABLE',
+  'ER_BAD_FIELD_ERROR',
+]);
+
+/**
+ * For metadata only some servers provide (e.g. CHECK constraints: MySQL 8.0.16+, and
+ * MariaDB reports them differently). A server without it yields no rows instead of
+ * failing the whole schema read; every other error still propagates.
+ */
+export async function optionalQuery(
+  pool: Pool,
+  sql: string,
+  params: unknown[] = [],
+): Promise<RowDataPacket[]> {
+  try {
+    return await rawQuery(pool, sql, params);
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (typeof code === 'string' && MISSING_METADATA_CODES.has(code)) return [];
+    throw error instanceof AppError ? error : toQueryError(error);
   }
 }
 
@@ -126,7 +160,28 @@ function toForeignKeys(rows: readonly RowDataPacket[]): ForeignKeyInfo[] {
   }));
 }
 
-/** Reads the complete structure of one database in six parallel metadata queries. */
+function toChecks(rows: readonly RowDataPacket[]): CheckConstraintInfo[] {
+  return rows.map((row) => ({
+    name: text(row.name),
+    clause: text(row.clause),
+    enforced: text(row.enforced).toUpperCase() !== 'NO',
+  }));
+}
+
+function toParameters(rows: readonly RowDataPacket[]): RoutineParameter[] {
+  return rows
+    .filter((row) => Number(row.position) > 0)
+    .map((row) => {
+      const mode = text(row.mode).toUpperCase();
+      return {
+        name: text(row.name),
+        mode: mode === 'OUT' || mode === 'INOUT' ? mode : 'IN',
+        dataType: text(row.dataType),
+      };
+    });
+}
+
+/** Reads the complete structure of one database in parallel metadata queries. */
 export async function loadSchema(pool: Pool, database: string): Promise<DatabaseSchema> {
   const exists = await query(
     pool,
@@ -135,12 +190,22 @@ export async function loadSchema(pool: Pool, database: string): Promise<Database
   );
   if (exists.length === 0) throw AppError.notFound(`Database "${database}" does not exist`);
 
-  const [tableRows, columnRows, indexRows, fkRows, routineRows, triggerRows] = await Promise.all([
+  const [
+    tableRows,
+    columnRows,
+    indexRows,
+    fkRows,
+    routineRows,
+    parameterRows,
+    triggerRows,
+    checkRows,
+  ] = await Promise.all([
     query(
       pool,
       `SELECT TABLE_NAME AS name, TABLE_TYPE AS tableType, ENGINE AS engine,
               TABLE_ROWS AS rowEstimate, DATA_LENGTH AS dataBytes, INDEX_LENGTH AS indexBytes,
-              TABLE_COLLATION AS collation, TABLE_COMMENT AS comment, CREATE_TIME AS createdAt
+              TABLE_COLLATION AS collation, TABLE_COMMENT AS comment, CREATE_TIME AS createdAt,
+              UPDATE_TIME AS updatedAt, AUTO_INCREMENT AS autoIncrement
          FROM information_schema.TABLES
         WHERE TABLE_SCHEMA = ?
         ORDER BY TABLE_NAME`,
@@ -187,7 +252,10 @@ export async function loadSchema(pool: Pool, database: string): Promise<Database
     ),
     query(
       pool,
-      `SELECT ROUTINE_NAME AS name, ROUTINE_TYPE AS routineType
+      `SELECT ROUTINE_NAME AS name, ROUTINE_TYPE AS routineType, DTD_IDENTIFIER AS returnType,
+              IS_DETERMINISTIC AS isDeterministic, SQL_DATA_ACCESS AS dataAccess,
+              SECURITY_TYPE AS securityType, DEFINER AS definer, ROUTINE_COMMENT AS comment,
+              CREATED AS createdAt, LAST_ALTERED AS modifiedAt
          FROM information_schema.ROUTINES
         WHERE ROUTINE_SCHEMA = ?
         ORDER BY ROUTINE_NAME`,
@@ -195,11 +263,35 @@ export async function loadSchema(pool: Pool, database: string): Promise<Database
     ),
     query(
       pool,
+      `SELECT SPECIFIC_NAME AS routineName, ROUTINE_TYPE AS routineType,
+              ORDINAL_POSITION AS position, PARAMETER_MODE AS mode,
+              PARAMETER_NAME AS name, DTD_IDENTIFIER AS dataType
+         FROM information_schema.PARAMETERS
+        WHERE SPECIFIC_SCHEMA = ?
+        ORDER BY SPECIFIC_NAME, ORDINAL_POSITION`,
+      [database],
+    ),
+    query(
+      pool,
       `SELECT TRIGGER_NAME AS name, EVENT_OBJECT_TABLE AS tableName,
-              ACTION_TIMING AS timing, EVENT_MANIPULATION AS event
+              ACTION_TIMING AS timing, EVENT_MANIPULATION AS event,
+              ACTION_ORDER AS actionOrder, DEFINER AS definer, CREATED AS createdAt
          FROM information_schema.TRIGGERS
         WHERE TRIGGER_SCHEMA = ?
         ORDER BY TRIGGER_NAME`,
+      [database],
+    ),
+    optionalQuery(
+      pool,
+      `SELECT tc.TABLE_NAME AS tableName, cc.CONSTRAINT_NAME AS name,
+              cc.CHECK_CLAUSE AS clause, tc.ENFORCED AS enforced
+         FROM information_schema.CHECK_CONSTRAINTS cc
+         JOIN information_schema.TABLE_CONSTRAINTS tc
+           ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA
+          AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
+          AND tc.CONSTRAINT_TYPE = 'CHECK'
+        WHERE cc.CONSTRAINT_SCHEMA = ?
+        ORDER BY tc.TABLE_NAME, cc.CONSTRAINT_NAME`,
       [database],
     ),
   ]);
@@ -207,6 +299,12 @@ export async function loadSchema(pool: Pool, database: string): Promise<Database
   const columnsByTable = groupBy(columnRows, (r) => text(r.tableName));
   const indexesByTable = groupBy(indexRows, (r) => text(r.tableName));
   const fksByTable = groupBy(fkRows, (r) => text(r.tableName));
+  const checksByTable = groupBy(checkRows, (r) => text(r.tableName));
+  // A procedure and a function may share a name, so parameters are keyed by both.
+  const paramsByRoutine = groupBy(
+    parameterRows,
+    (r) => `${text(r.routineType).toUpperCase()}:${text(r.routineName)}`,
+  );
 
   const tables: TableInfo[] = tableRows.map((row) => {
     const name = text(row.name);
@@ -223,10 +321,13 @@ export async function loadSchema(pool: Pool, database: string): Promise<Database
       collation: textOrNull(row.collation),
       comment: isView ? '' : text(row.comment),
       createdAt: textOrNull(row.createdAt),
+      updatedAt: isView ? null : textOrNull(row.updatedAt),
+      autoIncrement: isView ? null : numberOrNull(row.autoIncrement),
       columns,
       primaryKey: columns.filter((c) => c.isPrimaryKey).map((c) => c.name),
       indexes: toIndexes(indexesByTable.get(name) ?? []),
       foreignKeys: toForeignKeys(fksByTable.get(name) ?? []),
+      checks: toChecks(checksByTable.get(name) ?? []),
     };
   });
 
@@ -238,15 +339,33 @@ export async function loadSchema(pool: Pool, database: string): Promise<Database
     }
   }
 
-  const routines: RoutineInfo[] = routineRows.map((row) => ({
-    name: text(row.name),
-    type: text(row.routineType).toUpperCase() === 'FUNCTION' ? 'function' : 'procedure',
-  }));
+  const routines: RoutineInfo[] = routineRows.map((row) => {
+    const isFunction = text(row.routineType).toUpperCase() === 'FUNCTION';
+    const name = text(row.name);
+    return {
+      name,
+      type: isFunction ? 'function' : 'procedure',
+      parameters: toParameters(
+        paramsByRoutine.get(`${isFunction ? 'FUNCTION' : 'PROCEDURE'}:${name}`) ?? [],
+      ),
+      returns: isFunction ? textOrNull(row.returnType) : null,
+      deterministic: text(row.isDeterministic).toUpperCase() === 'YES',
+      dataAccess: text(row.dataAccess),
+      securityType: text(row.securityType),
+      definer: text(row.definer),
+      comment: text(row.comment),
+      createdAt: textOrNull(row.createdAt),
+      modifiedAt: textOrNull(row.modifiedAt),
+    };
+  });
   const triggers: TriggerInfo[] = triggerRows.map((row) => ({
     name: text(row.name),
     table: text(row.tableName),
     timing: text(row.timing),
     event: text(row.event),
+    actionOrder: numberOrNull(row.actionOrder),
+    definer: text(row.definer),
+    createdAt: textOrNull(row.createdAt),
   }));
 
   return {

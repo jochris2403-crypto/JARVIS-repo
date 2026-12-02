@@ -13,7 +13,9 @@ export class QueryService {
   /** Compiles against the schema the server last read for this database. */
   async compile(connectionId: string, database: string, spec: QuerySpec): Promise<CompiledQuery> {
     const schema = await this.connections.cachedSchema(connectionId, database);
-    return compileQuery(spec, schema);
+    // Lets the compiler explain, rather than MySQL reject, features the server lacks.
+    const serverVersion = this.connections.list().find((p) => p.id === connectionId)?.serverVersion;
+    return compileQuery(spec, schema, { serverVersion });
   }
 
   async execute(

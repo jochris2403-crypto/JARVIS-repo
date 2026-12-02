@@ -1,10 +1,24 @@
-import type { Cell, QueryResult } from '@jarvis/shared';
-import { ChevronLeft, ChevronRight, CircleAlert, CircleSlash, Play, Rows3 } from 'lucide-react';
+import type { Cell, QueryResult, ResultColumn } from '@jarvis/shared';
+import {
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  CircleSlash,
+  Play,
+  Radio,
+  Rows3,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Kbd } from '@/components/ui/kbd';
+import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
+import { Tooltip } from '@/components/ui/tooltip';
+import { formatRelativeTime } from '@/lib/utils';
+import { changeCount, LIVE_INTERVALS_MS, type ResultChanges } from './live';
+import { toSpec } from './model';
 import { cn, formatCount, modKeyLabel } from '@/lib/utils';
 import { useQueryStore } from '@/stores/query-store';
 
@@ -17,7 +31,7 @@ function Elapsed({ since }: { since: number }) {
   return <span className="font-mono tabular-nums">{((now - since) / 1000).toFixed(1)} s</span>;
 }
 
-function CellValue({ value }: { value: Cell }) {
+export function CellValue({ value }: { value: Cell }) {
   if (value === null) return <span className="text-fg-subtle italic">NULL</span>;
   if (typeof value === 'object') {
     return (
@@ -119,8 +133,109 @@ export function ResultsPanel({ className }: { className?: string }) {
   );
 }
 
+/** Re-renders every second so "updated 3s ago" stays true. */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+function LiveControls() {
+  const live = useQueryStore((s) => s.live);
+  const setLive = useQueryStore((s) => s.setLive);
+  const setLiveInterval = useQueryStore((s) => s.setLiveInterval);
+  // The draft was edited after the run: Live keeps showing the query that ran.
+  const stale = useQueryStore((s) => {
+    if (!s.live.enabled || !s.lastSpec || s.issues.length > 0 || s.builder.tables.length === 0)
+      return false;
+    return JSON.stringify(toSpec(s.builder)) !== JSON.stringify(s.lastSpec);
+  });
+  const now = useNow(live.enabled);
+  const changes = changeCount(live.changes);
+
+  return (
+    <div className="flex items-center gap-2">
+      <Tooltip content="Re-run this query on an interval and highlight what changes">
+        <label className="flex cursor-pointer items-center gap-1.5 text-fg-muted">
+          <Switch
+            aria-label="Live"
+            checked={live.enabled}
+            onCheckedChange={(checked) => setLive(checked)}
+          />
+          <span className={cn('font-medium', live.enabled && 'text-accent')}>Live</span>
+        </label>
+      </Tooltip>
+      {live.enabled && (
+        <>
+          <span className="text-2xs text-fg-subtle">every</span>
+          <Select
+            aria-label="Refresh every"
+            className="w-16"
+            value={String(live.intervalMs)}
+            onChange={(e) => setLiveInterval(Number(e.target.value))}
+          >
+            {LIVE_INTERVALS_MS.map((ms) => (
+              <option key={ms} value={ms}>
+                {ms / 1000}s
+              </option>
+            ))}
+          </Select>
+          <span
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-1.5 text-2xs text-fg-subtle"
+          >
+            <Radio
+              aria-hidden
+              className={cn(
+                'size-3 text-accent',
+                live.polling && 'animate-[jarvis-pulse_1s_ease-in-out_infinite]',
+              )}
+            />
+            {live.lastPolledAt
+              ? `updated ${formatRelativeTime(live.lastPolledAt, now)}`
+              : 'starting…'}
+            {live.changes && changes > 0 && live.changedAt && (
+              <span className="text-accent">
+                · {describeChanges(live.changes)} {formatRelativeTime(live.changedAt, now)}
+              </span>
+            )}
+          </span>
+          {stale && (
+            <span
+              className="text-2xs text-warning"
+              title="Run the query to make Live follow your changes"
+            >
+              showing the last run query
+            </span>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function describeChanges(
+  changes: NonNullable<ReturnType<typeof useQueryStore.getState>['live']['changes']>,
+) {
+  const parts: string[] = [];
+  if (changes.cells.size > 0)
+    parts.push(
+      `${formatCount(changes.cells.size)} cell${changes.cells.size === 1 ? '' : 's'} changed`,
+    );
+  if (changes.added.size > 0) parts.push(`${formatCount(changes.added.size)} new`);
+  if (changes.removed > 0) parts.push(`${formatCount(changes.removed)} gone`);
+  return parts.join(', ');
+}
+
 function ResultGrid({ result }: { result: QueryResult }) {
   const page = useQueryStore((s) => s.page);
+  const changes = useQueryStore((s) => (s.live.enabled ? s.live.changes : null));
+  const changedAt = useQueryStore((s) => s.live.changedAt);
   const first = result.offset + 1;
   const last = result.offset + result.rowCount;
   // A full page suggests there may be more; an underfull one is definitely the end.
@@ -130,6 +245,7 @@ function ResultGrid({ result }: { result: QueryResult }) {
     <>
       <header className="flex h-9 shrink-0 items-center gap-3 border-b border-border bg-surface pr-2 pl-3 text-xs">
         <h2 className="font-semibold">Results</h2>
+        <LiveControls />
         <span role="status" className="text-fg-muted">
           {result.rowCount === 0
             ? 'No rows'
@@ -177,58 +293,98 @@ function ResultGrid({ result }: { result: QueryResult }) {
           />
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="border-separate border-spacing-0 text-xs">
-            <thead>
-              <tr>
-                <th
-                  scope="col"
-                  className="sticky top-0 left-0 z-20 w-10 border-r border-b border-border bg-surface-raised px-2 py-1.5 text-right font-mono text-2xs font-normal text-fg-subtle"
-                >
-                  #
-                </th>
-                {result.columns.map((column, i) => (
-                  <th
-                    key={i}
-                    scope="col"
-                    title={`${column.table ? `${column.table}.` : ''}${column.name} · ${column.dataType}`}
-                    className={cn(
-                      'sticky top-0 z-10 border-r border-b border-border bg-surface-raised px-2.5 py-1.5 text-left font-medium whitespace-nowrap text-fg',
-                      column.numeric && 'text-right',
-                    )}
-                  >
-                    {column.name}
-                    <span className="ml-1.5 font-mono text-2xs font-normal text-fg-subtle">
-                      {column.dataType}
-                    </span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {result.rows.map((row, r) => (
-                <tr key={r} className="group">
-                  <td className="sticky left-0 z-10 border-r border-b border-border bg-surface px-2 py-1 text-right font-mono text-2xs text-fg-subtle tabular-nums">
-                    {result.offset + r + 1}
-                  </td>
-                  {row.map((cell, c) => (
-                    <td
-                      key={c}
-                      className={cn(
-                        'max-w-96 truncate border-r border-b border-border px-2.5 py-1 font-mono text-fg group-hover:bg-surface-hover',
-                        result.columns[c]?.numeric && 'text-right tabular-nums',
-                      )}
-                      title={typeof cell === 'string' && cell.length > 40 ? cell : undefined}
-                    >
-                      <CellValue value={cell} />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ResultTable
+          columns={result.columns}
+          rows={result.rows}
+          offset={result.offset}
+          changes={changes}
+          changedAt={changedAt}
+        />
       )}
     </>
+  );
+}
+
+/** The grid of a result. `changes` highlights cells and rows that changed (Live mode). */
+export function ResultTable({
+  columns: resultColumns,
+  rows,
+  offset = 0,
+  changes = null,
+  changedAt = null,
+}: {
+  columns: ResultColumn[];
+  rows: Cell[][];
+  offset?: number;
+  changes?: ResultChanges | null;
+  changedAt?: number | null;
+}) {
+  const result = { columns: resultColumns, rows, offset };
+  return (
+    <div className="min-h-0 flex-1 overflow-auto">
+      <table className="border-separate border-spacing-0 text-xs">
+        <thead>
+          <tr>
+            <th
+              scope="col"
+              className="sticky top-0 left-0 z-20 w-10 border-r border-b border-border bg-surface-raised px-2 py-1.5 text-right font-mono text-2xs font-normal text-fg-subtle"
+            >
+              #
+            </th>
+            {result.columns.map((column, i) => (
+              <th
+                key={i}
+                scope="col"
+                title={`${column.table ? `${column.table}.` : ''}${column.name} · ${column.dataType}`}
+                className={cn(
+                  'sticky top-0 z-10 border-r border-b border-border bg-surface-raised px-2.5 py-1.5 text-left font-medium whitespace-nowrap text-fg',
+                  column.numeric && 'text-right',
+                )}
+              >
+                {column.name}
+                <span className="ml-1.5 font-mono text-2xs font-normal text-fg-subtle">
+                  {column.dataType}
+                </span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {result.rows.map((row, r) => (
+            <tr
+              key={changes?.added.has(r) ? `${r}:${changedAt}` : r}
+              className={cn(
+                'group',
+                changes?.added.has(r) &&
+                  'animate-[jarvis-flash_2.5s_ease-out] [--flash-color:var(--success-muted)]',
+              )}
+            >
+              <td className="sticky left-0 z-10 border-r border-b border-border bg-surface px-2 py-1 text-right font-mono text-2xs text-fg-subtle tabular-nums">
+                {result.offset + r + 1}
+              </td>
+              {row.map((cell, c) => {
+                const changed = changes?.cells.has(`${r}:${c}`) ?? false;
+                return (
+                  <td
+                    // A new key restarts the highlight when the same cell changes again.
+                    key={changed ? `${c}:${changedAt}` : c}
+                    data-changed={changed || undefined}
+                    className={cn(
+                      'max-w-96 truncate border-r border-b border-border px-2.5 py-1 font-mono text-fg group-hover:bg-surface-hover',
+                      result.columns[c]?.numeric && 'text-right tabular-nums',
+                      changed &&
+                        'animate-[jarvis-flash_2.5s_ease-out] [--flash-color:var(--warning-muted)]',
+                    )}
+                    title={typeof cell === 'string' && cell.length > 40 ? cell : undefined}
+                  >
+                    <CellValue value={cell} />
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

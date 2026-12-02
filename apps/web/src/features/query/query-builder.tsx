@@ -1,30 +1,90 @@
 import type { DatabaseSchema } from '@jarvis/shared';
-import { Blocks, CircleSlash, Eraser, Play } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Blocks, CircleSlash, Eraser, Play, SquareTerminal } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Kbd } from '@/components/ui/kbd';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Tooltip } from '@/components/ui/tooltip';
 import { modKeyLabel } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useQueryStore } from '@/stores/query-store';
+import { useSqlStore, type QueryMode } from '@/stores/sql-store';
+import { AdvancedSection, CorrelationCard, NestedHeader } from './advanced-section';
 import { AggregatesSection } from './aggregates-section';
 import { ColumnsSection } from './columns-section';
 import { ConditionEditor } from './condition-editor';
-import { countConditions, type BuilderSection } from './model';
-import { Section } from './parts';
+import {
+  countConditions,
+  findCondition,
+  getScope,
+  isExistsOperator,
+  scopeSchema,
+  validateScope,
+  type BuilderIssue,
+  type BuilderSection,
+  type ScopePath,
+} from './model';
+import { Hint, Section } from './parts';
+import { ScopeContext, useBuilderScope, type ScopeNavigation } from './scope';
 import { ResultsPanel } from './results-panel';
 import { SortSection } from './sort-section';
+import { SqlEditor } from './sql-editor';
 import { SqlPreview } from './sql-preview';
+import { useLivePolling } from './use-live-polling';
+import { QueryLibraryActions } from '@/features/saved/query-library-actions';
 import { TablesSection } from './tables-section';
 
+const MODE_OPTIONS = [
+  { value: 'visual', label: 'Visual', icon: Blocks },
+  { value: 'sql', label: 'SQL', icon: SquareTerminal },
+] as const satisfies readonly { value: QueryMode; label: string; icon: typeof Blocks }[];
+
 /**
- * The Visual Query Builder workspace: build a SELECT with visual controls,
- * see the SQL the server generates for it, run it and inspect the rows.
+ * The Query Builder workspace. Visual mode builds a SELECT with controls and shows
+ * the SQL the server generates; SQL mode runs any statement typed by hand.
  */
 export function QueryBuilder({ schema }: { schema: DatabaseSchema }) {
+  const mode = useSqlStore((s) => s.mode);
+  return mode === 'sql' ? (
+    <div className="flex h-full flex-col bg-bg">
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
+        <ModeSwitch />
+        <Badge tone="accent" className="font-mono">
+          {schema.database}
+        </Badge>
+        <div className="ml-auto flex items-center gap-1.5">
+          <QueryLibraryActions />
+        </div>
+      </header>
+      <SqlEditor database={schema.database} />
+    </div>
+  ) : (
+    <VisualBuilder schema={schema} />
+  );
+}
+
+function ModeSwitch() {
+  const mode = useSqlStore((s) => s.mode);
+  const setMode = useSqlStore((s) => s.setMode);
+  return (
+    <>
+      <h1 className="sr-only">Query Builder</h1>
+      <SegmentedControl
+        aria-label="Query mode"
+        value={mode}
+        onChange={setMode}
+        options={MODE_OPTIONS}
+      />
+    </>
+  );
+}
+
+const MAIN_QUERY: ScopePath = [];
+
+function VisualBuilder({ schema }: { schema: DatabaseSchema }) {
   const activeId = useConnectionStore((s) => s.activeId);
   const state = useQueryStore((s) => s.builder);
   const issues = useQueryStore((s) => s.issues);
@@ -35,11 +95,27 @@ export function QueryBuilder({ schema }: { schema: DatabaseSchema }) {
   const ensureContext = useQueryStore((s) => s.ensureContext);
   const revalidate = useQueryStore((s) => s.revalidate);
   const [confirmClear, setConfirmClear] = useState(false);
+  // The nested query (WITH, UNION part, subquery) open in the steps panel; empty for the
+  // main one. It belongs to one draft context, and falls back to the main query when the
+  // nested query is removed or the draft is cleared.
+  const contextKey = `${activeId}:${schema.database}`;
+  const [opened, setOpened] = useState<{ key: string; path: ScopePath }>({ key: '', path: [] });
+  const path =
+    opened.key === contextKey && getScope(state, opened.path) !== null ? opened.path : MAIN_QUERY;
+  const navigation = useMemo<ScopeNavigation>(
+    () => ({
+      path,
+      open: (step) => setOpened({ key: contextKey, path: [...path, step] }),
+      back: (depth = 0) => setOpened({ key: contextKey, path: path.slice(0, depth) }),
+    }),
+    [path, contextKey],
+  );
+  useLivePolling();
 
   // A draft belongs to one database; switching connection or database starts a new one.
   useEffect(() => {
-    ensureContext(`${activeId}:${schema.database}`);
-  }, [activeId, schema.database, ensureContext]);
+    ensureContext(contextKey);
+  }, [contextKey, ensureContext]);
 
   // The schema may have been reloaded with tables or columns added or removed.
   useEffect(() => {
@@ -60,29 +136,35 @@ export function QueryBuilder({ schema }: { schema: DatabaseSchema }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const sectionHasIssue = (section: BuilderSection) =>
-    issues.some((issue) => issue.section === section);
-  const filterCount = countConditions(state.where);
-
   return (
     <div className="flex h-full flex-col bg-bg">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
-        <Blocks className="size-4 text-accent" />
-        <h1 className="text-sm font-semibold">Query Builder</h1>
+        <ModeSwitch />
         <Badge tone="accent" className="font-mono">
           {schema.database}
         </Badge>
         <div className="ml-auto flex items-center gap-1.5">
-          {hasTables && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={running}
-              onClick={() => setConfirmClear(true)}
-            >
-              <Eraser /> Clear
-            </Button>
-          )}
+          <QueryLibraryActions />
+          <Tooltip
+            content={
+              hasTables
+                ? 'Remove every table, column, filter and sort from the builder'
+                : 'Nothing to clear yet'
+            }
+          >
+            {/* The span keeps the tooltip working while the button is disabled. */}
+            <span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!hasTables || running}
+                onClick={() => setConfirmClear(true)}
+              >
+                <Eraser /> Clear all
+              </Button>
+            </span>
+          </Tooltip>
+          <div aria-hidden className="mx-0.5 h-5 w-px bg-border" />
           {running ? (
             <Button size="sm" onClick={() => void cancel()}>
               <CircleSlash /> Cancel
@@ -119,47 +201,10 @@ export function QueryBuilder({ schema }: { schema: DatabaseSchema }) {
           aria-label="Query steps"
           className="flex w-[46%] max-w-3xl min-w-96 shrink-0 flex-col gap-2.5 overflow-y-auto border-r border-border p-3"
         >
-          <TablesSection schema={schema} hasIssue={sectionHasIssue('tables')} />
-          {hasTables ? (
-            <>
-              <ColumnsSection schema={schema} />
-              <Section
-                step={3}
-                title="Filter rows"
-                summary={
-                  filterCount > 0
-                    ? `${filterCount} condition${filterCount === 1 ? '' : 's'}`
-                    : undefined
-                }
-                hasIssue={sectionHasIssue('filters')}
-              >
-                <ConditionEditor
-                  tree="where"
-                  schema={schema}
-                  tables={state.tables}
-                  includeAggregates={false}
-                />
-              </Section>
-              <AggregatesSection schema={schema} hasIssue={sectionHasIssue('aggregates')} />
-              <SortSection schema={schema} hasIssue={sectionHasIssue('sort')} />
-              <p className="px-1 pb-2 text-2xs leading-4 text-fg-subtle">
-                Subqueries, UNION, CASE expressions, scalar functions, window functions and CTEs are
-                not available in the builder yet.
-              </p>
-            </>
-          ) : (
-            <EmptyState
-              icon={Blocks}
-              title="Start with a table"
-              description={
-                <>
-                  Choose a table above, or press <Kbd>+</Kbd> next to a table in the sidebar
-                  Explorer. Related tables are joined for you using their foreign keys.
-                </>
-              }
-              className="py-10"
-            />
-          )}
+          <ScopeContext.Provider value={navigation}>
+            {/* Keyed so each query opens with its own section state. */}
+            <QuerySteps key={JSON.stringify(path)} schema={schema} rootIssues={issues} />
+          </ScopeContext.Provider>
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col">
@@ -171,11 +216,98 @@ export function QueryBuilder({ schema }: { schema: DatabaseSchema }) {
       <ConfirmDialog
         open={confirmClear}
         onOpenChange={setConfirmClear}
-        title="Clear this query?"
+        title="Clear all selections?"
         description="All tables, columns, filters and results in the builder will be removed. Nothing in the database is affected."
-        confirmLabel="Clear query"
+        confirmLabel="Clear all"
         onConfirm={clear}
       />
     </div>
+  );
+}
+
+/** The builder steps for the query being edited: the main one or a nested one. */
+function QuerySteps({
+  schema,
+  rootIssues,
+}: {
+  schema: DatabaseSchema;
+  rootIssues: BuilderIssue[];
+}) {
+  const { state, kind, root, path, parent, outerTables } = useBuilderScope();
+  const main = kind === 'main';
+  const effective = useMemo(() => scopeSchema(schema, root, path), [schema, root, path]);
+  const issues = useMemo(
+    () =>
+      main
+        ? rootIssues
+        : validateScope(state, effective, {
+            kind,
+            outer: outerTables,
+            depth: path.filter((s) => s.kind === 'subquery').length,
+          }),
+    [main, rootIssues, state, effective, kind, outerTables, path],
+  );
+  const sectionHasIssue = (section: BuilderSection) =>
+    issues.some((issue) => issue.section === section);
+  const filterCount = countConditions(state.where);
+  const hasTables = state.tables.length > 0;
+  // EXISTS only asks whether rows match, so the subquery's columns do not matter.
+  const exists =
+    kind === 'subquery' &&
+    isExistsOperator(findCondition(parent!.where, path.at(-1)!.id)?.operator ?? '');
+
+  return (
+    <>
+      <NestedHeader />
+      <TablesSection schema={effective} hasIssue={sectionHasIssue('tables')} />
+      {kind === 'subquery' && hasTables && <CorrelationCard schema={effective} />}
+      {hasTables ? (
+        <>
+          {exists ? (
+            <Hint>EXISTS only checks whether any row matches, so no columns are needed.</Hint>
+          ) : (
+            <ColumnsSection schema={effective} />
+          )}
+          <Section
+            step={3}
+            title="Filter rows"
+            summary={
+              filterCount > 0
+                ? `${filterCount} condition${filterCount === 1 ? '' : 's'}`
+                : undefined
+            }
+            hasIssue={sectionHasIssue('filters')}
+          >
+            <ConditionEditor
+              tree="where"
+              schema={effective}
+              tables={state.tables}
+              includeAggregates={false}
+            />
+          </Section>
+          <AggregatesSection schema={effective} hasIssue={sectionHasIssue('aggregates')} />
+          {main && <SortSection schema={effective} hasIssue={sectionHasIssue('sort')} />}
+          <AdvancedSection
+            schema={effective}
+            step={main ? 6 : 5}
+            hasIssue={sectionHasIssue('advanced')}
+          />
+        </>
+      ) : main ? (
+        <EmptyState
+          icon={Blocks}
+          title="Start with a table"
+          description={
+            <>
+              Choose a table above, or press <Kbd>+</Kbd> next to a table in the sidebar Explorer.
+              Related tables are joined for you using their foreign keys.
+            </>
+          }
+          className="py-10"
+        />
+      ) : (
+        <Hint>Choose the table this query reads from.</Hint>
+      )}
+    </>
   );
 }

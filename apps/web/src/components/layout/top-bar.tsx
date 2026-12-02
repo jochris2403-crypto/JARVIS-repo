@@ -1,14 +1,14 @@
 import {
   Command,
   LogOut,
-  Monitor,
-  Moon,
+  Palette,
   PanelLeft,
   Search,
   Settings,
   SlidersHorizontal,
-  Sun,
+  ZoomIn,
 } from 'lucide-react';
+import { Fragment } from 'react';
 import { useNavigate } from 'react-router';
 import { SETTINGS_PATH } from '@/app/paths';
 import { Button } from '@/components/ui/button';
@@ -21,13 +21,18 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Kbd } from '@/components/ui/kbd';
+import { ThemeSwatch } from '@/components/ui/theme-swatch';
 import { Tooltip } from '@/components/ui/tooltip';
+import { getTheme, THEME_FAMILIES, THEMES, themesInFamily } from '@/lib/themes';
 import { modKeyLabel } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth-store';
-import { UI_SCALES, useUiStore, type ThemePreference, type UiScale } from '@/stores/ui-store';
+import { normalizeUiScale, UI_SCALES, useUiStore, type ThemePreference } from '@/stores/ui-store';
 import { ConnectionSwitcher, DatabaseSwitcher } from '@/features/connections/connection-switcher';
 import { NotificationCenter } from './notification-center';
 
@@ -93,33 +98,54 @@ function SettingsMenu() {
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuLabel>Theme</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={theme}
-          onValueChange={(value) => setTheme(value as ThemePreference)}
-        >
-          <DropdownMenuRadioItem value="dark">
-            <Moon /> Dark
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="light">
-            <Sun /> Light
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="system">
-            <Monitor /> System
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Interface scale</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={String(uiScale)}
-          onValueChange={(value) => setUiScale(Number(value) as UiScale)}
-        >
-          {UI_SCALES.map((scale) => (
-            <DropdownMenuRadioItem key={scale} value={String(scale)}>
-              {Math.round(scale * 100)}%
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <Palette /> Theme
+            <span className="ml-auto text-2xs text-fg-subtle">{getTheme(theme).label}</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="max-h-[min(32rem,80vh)] w-52 overflow-y-auto">
+            <DropdownMenuRadioGroup
+              value={theme}
+              onValueChange={(value) => setTheme(value as ThemePreference)}
+            >
+              <DropdownMenuLabel>Standard</DropdownMenuLabel>
+              {THEMES.filter((t) => t.group === 'standard').map((t) => (
+                <DropdownMenuRadioItem key={t.id} value={t.id}>
+                  <ThemeSwatch colors={t.swatch} className="size-3.5" /> {t.label}
+                </DropdownMenuRadioItem>
+              ))}
+              <DropdownMenuSeparator />
+              {THEME_FAMILIES.map((family) => (
+                <Fragment key={family.id}>
+                  <DropdownMenuLabel>{family.label}</DropdownMenuLabel>
+                  {themesInFamily(family.id).map((t) => (
+                    <DropdownMenuRadioItem key={t.id} value={t.id}>
+                      <ThemeSwatch colors={t.swatch} className="size-3.5" /> {t.variant}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </Fragment>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <ZoomIn /> Interface scale
+            <span className="ml-auto text-2xs text-fg-subtle">{Math.round(uiScale * 100)}%</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="max-h-80 w-32 overflow-y-auto">
+            <DropdownMenuRadioGroup
+              value={String(uiScale)}
+              onValueChange={(value) => setUiScale(normalizeUiScale(Number(value)))}
+            >
+              {UI_SCALES.map((scale) => (
+                <DropdownMenuRadioItem key={scale} value={String(scale)}>
+                  {Math.round(scale * 100)}%
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => openPalette(true)}>
           <Command /> Command palette

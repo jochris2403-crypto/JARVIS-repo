@@ -51,6 +51,15 @@ export function createTestApp(
     startedAt: options.startedAt,
     connectionService: services.connectionService,
     queryService: services.queryService,
+    schemaObjectService: services.schemaObjectService,
+    exportService: services.exportService,
+    sqlService: services.sqlService,
+    structureService: services.structureService,
+    manageService: services.manageService,
+    historyService: services.historyService,
+    savedQueryService: services.savedQueryService,
+    overviewService: services.overviewService,
+    rowChangesService: services.rowChangesService,
   });
   return {
     app,

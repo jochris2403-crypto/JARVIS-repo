@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { getTheme, type ColorMode, type ThemeId } from '@/lib/themes';
 import { useUiStore } from '@/stores/ui-store';
 
 const DARK_QUERY = '(prefers-color-scheme: dark)';
@@ -14,21 +15,29 @@ function systemPrefersDark() {
 }
 
 /** The theme actually rendered, after resolving the `system` preference. */
-export function useResolvedTheme(): 'dark' | 'light' {
+function useResolvedThemeId(): ThemeId {
   const preference = useUiStore((s) => s.theme);
   const prefersDark = useSyncExternalStore(subscribe, systemPrefersDark, () => true);
   if (preference === 'system') return prefersDark ? 'dark' : 'light';
   return preference;
 }
 
+/** Whether the rendered theme is dark or light (for libraries that only know the two). */
+export function useResolvedTheme(): ColorMode {
+  const mode = getTheme(useResolvedThemeId()).mode;
+  return mode === 'light' ? 'light' : 'dark';
+}
+
 /** Applies theme and motion preferences to the document root. Mount once. */
 export function useApplyAppearance(): void {
-  const theme = useResolvedTheme();
+  const themeId = useResolvedThemeId();
+  const mode = useResolvedTheme();
   const reducedMotion = useUiStore((s) => s.reducedMotion);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
+    document.documentElement.dataset.theme = themeId;
+    document.documentElement.dataset.mode = mode;
+  }, [themeId, mode]);
 
   useEffect(() => {
     document.documentElement.dataset.reducedMotion = String(reducedMotion);

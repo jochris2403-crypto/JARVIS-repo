@@ -2,7 +2,7 @@
 
 **Just A Relational Visualization & Interactive SQL** — a web-based visual environment for exploring and managing MySQL databases without writing SQL by hand.
 
-> **Status: Phases 1, 2, 4 and 5 complete.** You can connect to MySQL, explore a database as an interactive relationship diagram, and build, preview and run SELECT queries visually — joins, nested AND/OR filters, aggregates, grouping, sorting and paging — without typing SQL. The schema explorer tree, data editing and structure management are not built yet and say so in the UI. See [TASKS.md](./TASKS.md).
+> **Status: Phases 1–9 complete; Phase 10 (quality and release) in progress.** Connect to MySQL; browse a database in a searchable explorer tree and as an interactive relationship diagram; browse, filter, export **and edit** table data (forms, inline cells, bulk changes — previewed with affected-row counts and applied in one transaction); build queries visually, including computed columns, CASE, subqueries, UNION, window functions, CTEs and JSON paths, or type SQL; keep a query history and saved queries in folders; inspect and change table structure (columns, keys, indexes, foreign keys) and manage databases, views, routines and triggers — every structural change shows the generated SQL, explains destructive effects and needs explicit confirmation. Read-only connections refuse every write. Interface scale 50–150%, standard and Marvel-AI themes. See [TASKS.md](./TASKS.md).
 
 The product specification lives in [`PROMPT.md`](./PROMPT.md) and is the source of truth.
 

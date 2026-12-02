@@ -1,4 +1,4 @@
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, SquarePen } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -6,9 +6,10 @@ import { Spinner } from '@/components/ui/spinner';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { useQueryStore } from '@/stores/query-store';
+import { useSqlStore } from '@/stores/sql-store';
 
 const KEYWORDS =
-  'SELECT|DISTINCT|FROM|INNER|LEFT|RIGHT|CROSS|JOIN|ON|AS|WHERE|AND|OR|NOT|IN|BETWEEN|LIKE|REGEXP|IS|NULL|GROUP|BY|HAVING|ORDER|ASC|DESC|LIMIT|OFFSET|SEPARATOR';
+  'SELECT|DISTINCT|FROM|INNER|LEFT|RIGHT|CROSS|JOIN|ON|AS|WHERE|AND|OR|NOT|IN|BETWEEN|LIKE|REGEXP|IS|NULL|GROUP|BY|HAVING|ORDER|ASC|DESC|LIMIT|OFFSET|SEPARATOR|WITH|UNION|ALL|EXISTS|CASE|WHEN|THEN|ELSE|END|OVER|PARTITION|ESCAPE';
 /** Identifiers, strings, keywords, function names, numbers and placeholders — in that priority. */
 const TOKEN = new RegExp(
   "(`(?:[^`]|``)*`)|('(?:[^'\\\\]|\\\\.|'')*')|\\b(" +
@@ -60,6 +61,7 @@ export function SqlPreview({ className }: { className?: string }) {
   const hasTables = useQueryStore((s) => s.builder.tables.length > 0);
   const [view, setView] = useState<'readable' | 'parameterized'>('readable');
   const [copied, setCopied] = useState(false);
+  const openInEditor = useSqlStore((s) => s.openInEditor);
 
   const blocked = issues.length > 0;
   const sql = compiled ? (view === 'readable' ? compiled.displaySql : compiled.sql) : null;
@@ -94,6 +96,15 @@ export function SqlPreview({ className }: { className?: string }) {
           />
           <Button size="xs" variant="ghost" disabled={!sql || blocked} onClick={() => void copy()}>
             {copied ? <Check /> : <Copy />} {copied ? 'Copied' : 'Copy'}
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={!compiled || blocked}
+            title="Open this statement in the SQL editor to change it by hand"
+            onClick={() => compiled && openInEditor(compiled.displaySql)}
+          >
+            <SquarePen /> Edit as SQL
           </Button>
         </div>
       </header>

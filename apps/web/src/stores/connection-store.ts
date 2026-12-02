@@ -61,6 +61,12 @@ interface ConnectionState extends SessionState {
   activate: (id: string) => Promise<void>;
   selectDatabase: (name: string) => Promise<void>;
   refreshSchema: () => Promise<void>;
+  /**
+   * Re-reads the database list after a database was created or dropped, without
+   * switching database. If the active database is gone (or is `dropped`), it is
+   * deselected so no workspace keeps showing its schema.
+   */
+  reloadDatabases: (options?: { dropped?: string }) => Promise<void>;
   reset: () => void;
 }
 
@@ -254,6 +260,33 @@ export const useConnectionStore = create<ConnectionState>()(
         refreshSchema: async () => {
           if (get().activeDatabase) await loadSchema();
           else await loadDatabases();
+        },
+
+        reloadDatabases: async (options = {}) => {
+          const id = get().activeId;
+          if (!id) return;
+          const deselect = () =>
+            set((s) => {
+              const { [id]: _forgotten, ...lastDatabase } = s.lastDatabase;
+              return {
+                activeDatabase: null,
+                schema: null,
+                schemaStatus: 'idle',
+                schemaError: null,
+                lastDatabase,
+              };
+            });
+          if (options.dropped !== undefined && get().activeDatabase === options.dropped) deselect();
+          try {
+            const databases = await api.listDatabases(id);
+            if (get().activeId !== id) return;
+            set({ databases, databasesStatus: 'ready', databasesError: null });
+            const active = get().activeDatabase;
+            if (active !== null && !databases.some((d) => d.name === active)) deselect();
+          } catch (error) {
+            if (get().activeId !== id || handleSessionLost(id, error)) return;
+            set({ databasesStatus: 'error', databasesError: errorMessage(error) });
+          }
         },
 
         reset: () =>

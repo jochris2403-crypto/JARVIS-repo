@@ -149,8 +149,31 @@ function Designer({ schema }: { schema: DatabaseSchema }) {
       }));
     });
     if (!fresh) return;
-    const timer = setTimeout(() => void flow.fitView({ padding: 0.12 }), 60);
-    return () => clearTimeout(timer);
+    let fired = false;
+    const timer = setTimeout(() => {
+      fired = true;
+      // Opened from elsewhere for specific tables: select them and zoom there instead.
+      const present = new Set(graph.tables.map((t) => t.name));
+      const pending = useErdStore
+        .getState()
+        .takePendingFocus()
+        ?.filter((t) => present.has(t));
+      if (pending && pending.length > 0) {
+        useErdStore.getState().setSelection(pending);
+        void flow.fitView({
+          nodes: pending.map((id) => ({ id })),
+          duration: 350,
+          maxZoom: 1,
+          padding: 0.6,
+        });
+      } else void flow.fitView({ padding: 0.12 });
+    }, 60);
+    return () => {
+      clearTimeout(timer);
+      // Cancelled before it ran (React StrictMode re-runs effects; or the graph changed at
+      // once): the arrangement was never fitted, so treat the next run as fresh again.
+      if (!fired) shownArrangement.current = null;
+    };
   }, [graph, detail, autoLayout, junctionNames, contextKey, arrangement, setNodes, flow]);
 
   useEffect(() => {

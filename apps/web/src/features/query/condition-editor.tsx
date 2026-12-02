@@ -9,29 +9,39 @@ import {
   type ConditionOperator,
   type DatabaseSchema,
 } from '@jarvis/shared';
-import { FolderPlus, Plus, X } from 'lucide-react';
+import { FolderPlus, Plus, SquarePen, X } from 'lucide-react';
 import { useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { useQueryStore } from '@/stores/query-store';
 import {
+  ADVANCED_OPERATOR_LABEL,
+  JSON_OPERATORS,
+  SUBQUERY_OPERATORS,
   addCondition,
   addGroup,
   decodeOperand,
   encodeOperand,
+  isExistsOperator,
+  isJsonOperator,
+  isSubqueryOperator,
+  outputColumns,
   removeNode,
+  setSubqueryOperator,
   updateCondition,
   updateGroup,
+  type BuilderOperator,
   type BuilderState,
   type ConditionNode,
   type ConditionTree,
   type GroupNode,
   type TableNode,
+  type ComputedFilter,
 } from './model';
 import { OperandSelect, RemoveButton } from './parts';
+import { useBuilderScope, useScopeNavigation } from './scope';
 
 const GROUP_OPTIONS = [
   { value: 'and', label: 'AND' },
@@ -45,22 +55,73 @@ const OPERATOR_HINT: Partial<Record<ConditionOperator, string>> = {
 };
 
 interface EditorContext {
-  tree: ConditionTree;
   schema: DatabaseSchema;
   state: BuilderState;
   /** Tables whose columns can appear on the left of a condition. */
   tables: readonly TableNode[];
   includeAggregates: boolean;
+  /** Which computed columns can be tested. */
+  computed: ComputedFilter;
+  /** Offer subquery and JSON operators (row filters only). */
+  advanced: boolean;
+  /** Word used on the add button: “filter”, “group filter”, “condition”. */
+  label: string;
+  /** Applies a change to the root group being edited. */
+  change: (fn: (root: GroupNode) => GroupNode) => void;
 }
 
 /**
  * Visual editor for a WHERE or HAVING clause: a tree of AND/OR groups, each
  * holding conditions and further groups.
  */
-export function ConditionEditor(props: Omit<EditorContext, 'state'>) {
-  const state = useQueryStore((s) => s.builder);
-  const ctx: EditorContext = { ...props, state };
-  return <GroupEditor group={state[props.tree]} depth={0} ctx={ctx} />;
+export function ConditionEditor({
+  tree,
+  schema,
+  tables,
+  includeAggregates,
+}: {
+  tree: ConditionTree;
+  schema: DatabaseSchema;
+  tables: readonly TableNode[];
+  includeAggregates: boolean;
+}) {
+  const { state, update } = useBuilderScope();
+  const ctx: EditorContext = {
+    schema,
+    state,
+    tables,
+    includeAggregates,
+    computed: tree === 'where' ? 'scalar' : 'aggregate',
+    advanced: tree === 'where',
+    label: tree === 'where' ? 'filter' : 'group filter',
+    change: (fn) => update((b) => ({ ...b, [tree]: fn(b[tree]) })),
+  };
+  return <GroupEditor group={state[tree]} depth={0} ctx={ctx} />;
+}
+
+/** The same editor for a condition group held elsewhere, e.g. the WHEN of a CASE. */
+export function ConditionGroupEditor({
+  group,
+  onChange,
+  schema,
+  state,
+}: {
+  group: GroupNode;
+  onChange: (fn: (root: GroupNode) => GroupNode) => void;
+  schema: DatabaseSchema;
+  state: BuilderState;
+}) {
+  const ctx: EditorContext = {
+    schema,
+    state,
+    tables: state.tables,
+    includeAggregates: state.aggregates.length > 0,
+    computed: 'aggregate',
+    advanced: false,
+    label: 'condition',
+    change: onChange,
+  };
+  return <GroupEditor group={group} depth={0} ctx={ctx} />;
 }
 
 function GroupEditor({
@@ -72,11 +133,8 @@ function GroupEditor({
   depth: number;
   ctx: EditorContext;
 }) {
-  const update = useQueryStore((s) => s.update);
-  const change = (fn: (root: GroupNode) => GroupNode) =>
-    update((b) => ({ ...b, [ctx.tree]: fn(b[ctx.tree]) }));
+  const { change, label } = ctx;
   const nested = depth > 0;
-  const label = ctx.tree === 'where' ? 'filter' : 'group filter';
 
   return (
     <div
@@ -141,11 +199,11 @@ function GroupEditor({
 }
 
 function ConditionRow({ condition, ctx }: { condition: ConditionNode; ctx: EditorContext }) {
-  const update = useQueryStore((s) => s.update);
   const patch = (changes: Partial<ConditionNode>) =>
-    update((b) => ({ ...b, [ctx.tree]: updateCondition(b[ctx.tree], condition.id, changes) }));
+    ctx.change((root) => updateCondition(root, condition.id, changes));
   const op = condition.operator;
   const comparesColumns = isComparisonOperator(op) && condition.rightKind === 'column';
+  const advanced = isSubqueryOperator(op) || isJsonOperator(op);
 
   return (
     <div
@@ -153,33 +211,74 @@ function ConditionRow({ condition, ctx }: { condition: ConditionNode; ctx: Edito
       aria-label="Condition"
       className="flex flex-wrap items-center gap-1.5 rounded-md bg-bg p-1.5"
     >
-      <OperandSelect
-        aria-label="Condition column"
-        aria-invalid={condition.left === null ? true : undefined}
-        value={encodeOperand(condition.left)}
-        onChange={(encoded) => patch({ left: decodeOperand(encoded) })}
-        tables={ctx.tables}
-        schema={ctx.schema}
-        state={ctx.state}
-        includeAggregates={ctx.includeAggregates}
-        placeholder="Column…"
-        className="w-44"
-      />
+      {!isExistsOperator(op) && (
+        <OperandSelect
+          aria-label="Condition column"
+          aria-invalid={condition.left === null ? true : undefined}
+          value={encodeOperand(condition.left)}
+          onChange={(encoded) => patch({ left: decodeOperand(encoded) })}
+          tables={ctx.tables}
+          schema={ctx.schema}
+          state={ctx.state}
+          includeAggregates={ctx.includeAggregates}
+          computed={ctx.computed}
+          placeholder="Column…"
+          className="w-44"
+        />
+      )}
       <Select
         aria-label="Condition operator"
         value={op}
-        onChange={(e) => patch({ operator: e.target.value as ConditionOperator })}
-        className="w-28"
+        onChange={(e) => patch(setSubqueryOperator(condition, e.target.value as BuilderOperator))}
+        className={advanced ? 'w-36' : 'w-28'}
       >
         {CONDITION_OPERATORS.map((operator) => (
           <option key={operator} value={operator}>
             {OPERATOR_SQL[operator]}
           </option>
         ))}
+        {ctx.advanced && (
+          <optgroup label="Subquery">
+            {SUBQUERY_OPERATORS.map((operator) => (
+              <option key={operator} value={operator}>
+                {ADVANCED_OPERATOR_LABEL[operator]}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {ctx.advanced && (
+          <optgroup label="JSON">
+            {JSON_OPERATORS.map((operator) => (
+              <option key={operator} value={operator}>
+                {ADVANCED_OPERATOR_LABEL[operator]}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </Select>
 
       <div className="flex min-w-36 flex-1 items-center gap-1.5">
-        {isNullOperator(op) ? null : isListOperator(op) ? (
+        {isSubqueryOperator(op) ? (
+          <SubquerySummary condition={condition} schema={ctx.schema} />
+        ) : isJsonOperator(op) ? (
+          <>
+            <Input
+              aria-label="JSON to look for"
+              value={condition.value}
+              onChange={(e) => patch({ value: e.target.value })}
+              placeholder='JSON, e.g. "dark" or 42'
+              title='A JSON value: "text" in double quotes, a number, true/false, an array or an object'
+              className="h-7 min-w-0 flex-1 font-mono text-xs"
+            />
+            <Input
+              aria-label="JSON path"
+              value={condition.jsonPath}
+              onChange={(e) => patch({ jsonPath: e.target.value })}
+              placeholder="at path (optional) $.a"
+              className="h-7 w-32 font-mono text-xs"
+            />
+          </>
+        ) : isNullOperator(op) ? null : isListOperator(op) ? (
           <ValueList values={condition.values} onChange={(values) => patch({ values })} />
         ) : isRangeOperator(op) ? (
           <>
@@ -221,8 +320,8 @@ function ConditionRow({ condition, ctx }: { condition: ConditionNode; ctx: Edito
             aria-label="Condition value"
             value={condition.value}
             onChange={(e) => patch({ value: e.target.value })}
-            placeholder={OPERATOR_HINT[op] ?? 'value'}
-            title={OPERATOR_HINT[op]}
+            placeholder={OPERATOR_HINT[op as ConditionOperator] ?? 'value'}
+            title={OPERATOR_HINT[op as ConditionOperator]}
             className="h-7 min-w-0 flex-1 text-xs"
           />
         )}
@@ -242,9 +341,51 @@ function ConditionRow({ condition, ctx }: { condition: ConditionNode; ctx: Edito
 
       <RemoveButton
         label="Remove condition"
-        onClick={() => update((b) => ({ ...b, [ctx.tree]: removeNode(b[ctx.tree], condition.id) }))}
+        onClick={() => ctx.change((root) => removeNode(root, condition.id))}
       />
     </div>
+  );
+}
+
+/** What a subquery condition's subquery reads, and the button that opens it. */
+function SubquerySummary({
+  condition,
+  schema,
+}: {
+  condition: ConditionNode;
+  schema: DatabaseSchema;
+}) {
+  const { open } = useScopeNavigation();
+  const sub = condition.subquery;
+  const tables = sub?.query.tables ?? [];
+  const parts =
+    tables.length === 0
+      ? ['no table yet']
+      : [
+          `from ${tables.map((t) => t.alias).join(', ')}`,
+          ...(isExistsOperator(condition.operator)
+            ? []
+            : [
+                (() => {
+                  const n = outputColumns(sub!.query, schema).length;
+                  return `${n} column${n === 1 ? '' : 's'}`;
+                })(),
+              ]),
+          sub!.correlate.length > 0
+            ? `linked by ${sub!.correlate.length} column${sub!.correlate.length === 1 ? '' : 's'}`
+            : 'not linked to this query',
+        ];
+  return (
+    <>
+      <span className="min-w-0 flex-1 truncate text-2xs text-fg-muted">{parts.join(' · ')}</span>
+      <Button
+        size="xs"
+        onClick={() => open({ kind: 'subquery', id: condition.id })}
+        className="shrink-0"
+      >
+        <SquarePen /> Edit subquery
+      </Button>
+    </>
   );
 }
 

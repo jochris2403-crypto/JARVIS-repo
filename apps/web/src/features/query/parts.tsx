@@ -3,11 +3,19 @@ import { ChevronRight, CircleAlert, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { Input } from '@/components/ui/input';
 import {
   aggregateLabel,
+  computedChoices,
+  computedLabel,
+  decodeArg,
+  encodeArg,
   encodeOperand,
   findTable,
+  VALUE_OPTION,
+  type ArgRef,
   type BuilderState,
+  type ComputedFilter,
   type TableNode,
 } from './model';
 
@@ -18,6 +26,7 @@ export function Section({
   summary,
   hasIssue,
   actions,
+  defaultOpen = true,
   children,
 }: {
   title: string;
@@ -26,9 +35,11 @@ export function Section({
   summary?: string;
   hasIssue?: boolean;
   actions?: ReactNode;
+  /** Starts collapsed when false (progressive disclosure for optional steps). */
+  defaultOpen?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(defaultOpen);
   const id = `query-section-${step}`;
   return (
     <section
@@ -108,6 +119,7 @@ export function OperandSelect({
   schema,
   state,
   includeAggregates = false,
+  computed = 'none',
   placeholder,
   className,
   ...aria
@@ -119,11 +131,14 @@ export function OperandSelect({
   schema: DatabaseSchema;
   state: BuilderState;
   includeAggregates?: boolean;
+  /** Offer computed columns whose content is allowed here. */
+  computed?: ComputedFilter;
   placeholder: string;
   className?: string;
   'aria-label': string;
   'aria-invalid'?: boolean;
 }) {
+  const computedOptions = computedChoices(state, computed);
   return (
     <Select
       value={value}
@@ -132,6 +147,15 @@ export function OperandSelect({
       {...aria}
     >
       <option value="">{placeholder}</option>
+      {computedOptions.length > 0 && (
+        <optgroup label="Computed">
+          {computedOptions.map((c) => (
+            <option key={c.id} value={encodeOperand({ kind: 'computed', computedId: c.id })}>
+              {computedLabel(c)}
+            </option>
+          ))}
+        </optgroup>
+      )}
       {includeAggregates && state.aggregates.length > 0 && (
         <optgroup label="Aggregates">
           {state.aggregates.map((a) => (
@@ -154,5 +178,91 @@ export function OperandSelect({
         </optgroup>
       ))}
     </Select>
+  );
+}
+
+/**
+ * Picks an argument of a computed expression: a typed value, a column, an earlier
+ * computed column or (where allowed) an aggregate. A value shows a text box beside it.
+ */
+export function ArgSelect({
+  value,
+  onChange,
+  state,
+  schema,
+  computedBefore,
+  computed = 'aggregate',
+  allowValue = true,
+  includeAggregates = true,
+  placeholder = 'Column or value…',
+  className,
+  'aria-label': label,
+}: {
+  value: ArgRef | null;
+  onChange: (ref: ArgRef | null) => void;
+  state: BuilderState;
+  schema: DatabaseSchema;
+  /** Only computed columns listed before this one are offered (no cycles). */
+  computedBefore?: string;
+  computed?: ComputedFilter;
+  allowValue?: boolean;
+  includeAggregates?: boolean;
+  placeholder?: string;
+  className?: string;
+  'aria-label': string;
+}) {
+  const computedOptions = computedChoices(state, computed, computedBefore);
+  return (
+    <span className={cn('flex min-w-0 items-center gap-1', className)}>
+      <Select
+        aria-label={label}
+        aria-invalid={value === null ? true : undefined}
+        value={encodeArg(value)}
+        onChange={(e) => onChange(decodeArg(e.target.value, value))}
+        className={value?.kind === 'value' ? 'w-28 shrink-0' : 'min-w-0 flex-1'}
+      >
+        <option value="">{placeholder}</option>
+        {allowValue && <option value={VALUE_OPTION}>Value…</option>}
+        {computedOptions.length > 0 && (
+          <optgroup label="Computed">
+            {computedOptions.map((c) => (
+              <option key={c.id} value={encodeOperand({ kind: 'computed', computedId: c.id })}>
+                {computedLabel(c)}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {includeAggregates && state.aggregates.length > 0 && (
+          <optgroup label="Aggregates">
+            {state.aggregates.map((a) => (
+              <option key={a.id} value={encodeOperand({ kind: 'aggregate', aggregateId: a.id })}>
+                {aggregateLabel(state, a)}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {state.tables.map((table) => (
+          <optgroup key={table.id} label={table.alias}>
+            {(findTable(schema, table.table)?.columns ?? []).map((column) => (
+              <option
+                key={column.name}
+                value={encodeOperand({ tableId: table.id, column: column.name })}
+              >
+                {table.alias}.{column.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </Select>
+      {value?.kind === 'value' && (
+        <Input
+          aria-label={`${label} value`}
+          value={value.value}
+          onChange={(e) => onChange({ kind: 'value', value: e.target.value })}
+          placeholder="value"
+          className="h-7 min-w-16 flex-1 font-mono text-xs"
+        />
+      )}
+    </span>
   );
 }

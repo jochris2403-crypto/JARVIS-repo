@@ -5,13 +5,12 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { useQueryStore } from '@/stores/query-store';
 import { findTable, isColumnSelected, move, setTableColumns, toggleColumn } from './model';
 import { Hint, RemoveButton, Section } from './parts';
+import { useBuilderScope } from './scope';
 
 export function ColumnsSection({ schema }: { schema: DatabaseSchema }) {
-  const state = useQueryStore((s) => s.builder);
-  const update = useQueryStore((s) => s.update);
+  const { state, update } = useBuilderScope();
   const aliasOf = new Map(state.tables.map((t) => [t.id, t.alias]));
 
   return (
@@ -103,10 +102,16 @@ export function ColumnsSection({ schema }: { schema: DatabaseSchema }) {
       })}
 
       {state.columns.length === 0 ? (
-        <Hint>
-          No columns selected, so the query returns every column of every table (
-          <code className="font-mono">*</code>).
-        </Hint>
+        state.aggregates.length > 0 || state.computed.some((c) => c.output) ? (
+          <Hint>
+            No columns selected: the query returns only its aggregates and computed columns.
+          </Hint>
+        ) : (
+          <Hint>
+            No columns selected, so the query returns every column of every table (
+            <code className="font-mono">*</code>).
+          </Hint>
+        )
       ) : (
         <div>
           <h3 className="mb-1.5 text-2xs font-medium tracking-wide text-fg-subtle uppercase">

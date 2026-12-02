@@ -1,24 +1,14 @@
 import { APP_NAME, APP_TAGLINE, WORKSPACES } from '@jarvis/shared';
-import { Monitor, Moon, Sun } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { LogoMark } from '@/components/brand/logo';
 import { Kbd } from '@/components/ui/kbd';
-import { SegmentedControl } from '@/components/ui/segmented-control';
+import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { ThemeSwatch } from '@/components/ui/theme-swatch';
 import { SystemStatusPanel } from '@/features/system/system-status-panel';
-import { altKeyLabel, modKeyLabel } from '@/lib/utils';
-import { UI_SCALES, useUiStore, type ThemePreference, type UiScale } from '@/stores/ui-store';
-
-const THEME_OPTIONS = [
-  { value: 'dark', label: 'Dark', icon: Moon },
-  { value: 'light', label: 'Light', icon: Sun },
-  { value: 'system', label: 'System', icon: Monitor },
-] as const satisfies readonly { value: ThemePreference; label: string; icon: typeof Moon }[];
-
-const SCALE_OPTIONS = UI_SCALES.map((scale) => ({
-  value: String(scale),
-  label: `${Math.round(scale * 100)}%`,
-}));
+import { THEME_FAMILIES, THEMES, themesInFamily, type ThemeDefinition } from '@/lib/themes';
+import { altKeyLabel, cn, modKeyLabel } from '@/lib/utils';
+import { normalizeUiScale, UI_SCALES, useUiStore, type ThemePreference } from '@/stores/ui-store';
 
 const SHORTCUTS: readonly { label: string; keys: string[] }[] = [
   { label: 'Open command palette', keys: [modKeyLabel, 'K'] },
@@ -43,27 +33,30 @@ export function SettingsPage() {
       </header>
 
       <SettingsGroup title="Appearance">
-        <SettingRow
-          label="Theme"
-          description="JARVIS is designed dark-first. System follows your OS setting."
-        >
-          <SegmentedControl
-            aria-label="Theme"
-            value={theme}
-            onChange={setTheme}
-            options={THEME_OPTIONS}
-          />
-        </SettingRow>
+        <div className="py-3">
+          <p className="text-sm font-medium text-fg">Theme</p>
+          <p className="text-xs text-fg-muted">
+            Standard themes, plus palettes inspired by the AIs of the Marvel universe.
+          </p>
+          <ThemePicker value={theme} onChange={setTheme} />
+        </div>
         <SettingRow
           label="Interface scale"
           description="Size of text, controls and spacing across the whole app."
+          htmlFor="ui-scale"
         >
-          <SegmentedControl
-            aria-label="Interface scale"
+          <Select
+            id="ui-scale"
+            className="w-28"
             value={String(uiScale)}
-            onChange={(value) => setUiScale(Number(value) as UiScale)}
-            options={SCALE_OPTIONS}
-          />
+            onChange={(e) => setUiScale(normalizeUiScale(Number(e.target.value)))}
+          >
+            {UI_SCALES.map((scale) => (
+              <option key={scale} value={scale}>
+                {Math.round(scale * 100)}%
+              </option>
+            ))}
+          </Select>
         </SettingRow>
         <SettingRow
           label="Reduce motion"
@@ -97,6 +90,89 @@ export function SettingsPage() {
           <span className="font-medium text-fg-muted">{APP_NAME}</span> — {APP_TAGLINE}
         </span>
       </footer>
+    </div>
+  );
+}
+
+function ThemeChoice({
+  theme,
+  label,
+  checked,
+  onSelect,
+}: {
+  theme: ThemeDefinition;
+  label: string;
+  checked: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      aria-label={theme.label}
+      title={theme.description}
+      onClick={onSelect}
+      className={cn(
+        'flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors',
+        'hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+        checked ? 'border-accent bg-accent-muted text-fg' : 'border-border text-fg-muted',
+      )}
+    >
+      <ThemeSwatch colors={theme.swatch} />
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
+function ThemePicker({
+  value,
+  onChange,
+}: {
+  value: ThemePreference;
+  onChange: (theme: ThemePreference) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label="Theme" className="mt-3 flex flex-col gap-3">
+      <div>
+        <p className="mb-1.5 text-2xs font-medium tracking-wide text-fg-subtle uppercase">
+          Standard
+        </p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {THEMES.filter((t) => t.group === 'standard').map((t) => (
+            <ThemeChoice
+              key={t.id}
+              theme={t}
+              label={t.label}
+              checked={t.id === value}
+              onSelect={() => onChange(t.id)}
+            />
+          ))}
+        </div>
+      </div>
+      <div>
+        <p className="mb-1.5 text-2xs font-medium tracking-wide text-fg-subtle uppercase">
+          Marvel AIs
+        </p>
+        <div className="flex flex-col gap-1.5">
+          {THEME_FAMILIES.map((family) => (
+            <div key={family.id} className="grid grid-cols-[6.5rem_1fr] items-center gap-2">
+              <span className="truncate text-xs font-medium text-fg">{family.label}</span>
+              <div className="grid grid-cols-3 gap-2">
+                {themesInFamily(family.id).map((t) => (
+                  <ThemeChoice
+                    key={t.id}
+                    theme={t}
+                    label={t.variant ?? t.label}
+                    checked={t.id === value}
+                    onSelect={() => onChange(t.id as ThemePreference)}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

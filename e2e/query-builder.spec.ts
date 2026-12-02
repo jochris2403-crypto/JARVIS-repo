@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { connectToDemoDatabase, mysqlConfigured } from './helpers';
+import { chooseOption, connectToDemoDatabase, mysqlConfigured } from './helpers';
 
 test.skip(!mysqlConfigured, 'Dev MySQL is not set up. Run: npm run db:init');
 
@@ -9,7 +9,7 @@ test.describe('visual query builder', () => {
     const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
 
     // Step 1: pick a table from the explorer, then a related one inside the builder.
-    await sidebar.getByRole('list', { name: 'Tables' }).getByText('ContactDetails').hover();
+    await sidebar.getByRole('treeitem', { name: /^ContactDetails/ }).hover();
     await sidebar.getByRole('button', { name: 'Add ContactDetails to query' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Query Builder' })).toBeVisible();
     await page.getByRole('button', { name: 'Add related table ContactPhones' }).click();
@@ -27,13 +27,13 @@ test.describe('visual query builder', () => {
     // Step 3: a filter.
     const filters = page.getByRole('region', { name: 'Filter rows' });
     await filters.getByRole('button', { name: 'Add filter' }).click();
-    await filters.getByLabel('Condition column').selectOption({ label: 'ContactDetails.status' });
+    await chooseOption(filters.getByLabel('Condition column'), { label: 'ContactDetails.status' });
     await filters.getByLabel('Condition value').fill('ACTIVE');
 
     // Step 5: sorting.
     const sort = page.getByRole('region', { name: 'Sort and limit' });
     await sort.getByRole('button', { name: 'Add sort' }).click();
-    await sort.getByLabel('Sort column').selectOption({ label: 'ContactPhones.phone_number' });
+    await chooseOption(sort.getByLabel('Sort column'), { label: 'ContactPhones.phone_number' });
 
     await expect(sql).toContainText("WHERE `ContactDetails`.`status` = 'ACTIVE'");
     await expect(sql).toContainText('`ContactDetails`.`first_name` AS `Name`');
@@ -59,7 +59,7 @@ test.describe('visual query builder', () => {
       .getByRole('navigation', { name: 'Workspaces' })
       .getByRole('link', { name: 'Query Builder' })
       .click();
-    await page.getByLabel('Add table').selectOption('ContactPhones');
+    await chooseOption(page.getByLabel('Add table'), 'ContactPhones');
     await page.getByRole('checkbox', { name: 'ContactPhones.country_code' }).check();
 
     const summarize = page.getByRole('region', { name: 'Summarize' });
@@ -67,8 +67,8 @@ test.describe('visual query builder', () => {
     await summarize.getByLabel('Output name for COUNT(*)').fill('phones');
     await summarize.getByRole('button', { name: 'Group by selected columns' }).click();
     await summarize.getByRole('button', { name: 'Add group filter' }).click();
-    await summarize.getByLabel('Condition column').selectOption({ label: 'COUNT(*)' });
-    await summarize.getByLabel('Condition operator').selectOption('gt');
+    await chooseOption(summarize.getByLabel('Condition column'), { label: 'COUNT(*)' });
+    await chooseOption(summarize.getByLabel('Condition operator'), 'gt');
     await summarize.getByLabel('Condition value').fill('1');
 
     const sql = page.getByLabel('SQL statement');
@@ -94,16 +94,16 @@ test.describe('visual query builder', () => {
     // column forces MySQL to visit every one (a bare COUNT(*) is answered without scanning).
     const COPIES = 14;
     for (let i = 0; i < COPIES; i++)
-      await page.getByLabel('Add table').selectOption('ContactDetails');
+      await chooseOption(page.getByLabel('Add table'), 'ContactDetails');
     for (let i = 2; i <= COPIES; i++) {
-      await page.getByLabel(`Join type for ContactDetails_${i}`).selectOption('cross');
+      await chooseOption(page.getByLabel(`Join type for ContactDetails_${i}`), 'cross');
     }
     const summarize = page.getByRole('region', { name: 'Summarize' });
     await summarize.getByRole('button', { name: 'Add aggregate' }).click();
-    await summarize.getByLabel('Aggregate function').selectOption('SUM');
-    await summarize
-      .getByLabel('Aggregate column')
-      .selectOption({ label: 'ContactDetails_14.contact_id' });
+    await chooseOption(summarize.getByLabel('Aggregate function'), 'SUM');
+    await chooseOption(summarize.getByLabel('Aggregate column'), {
+      label: 'ContactDetails_14.contact_id',
+    });
     await expect(page.getByLabel('SQL statement')).toContainText(
       'CROSS JOIN `jarvis_demo`.`ContactDetails` AS `ContactDetails_14`',
     );
@@ -119,8 +119,48 @@ test.describe('visual query builder', () => {
     // The connection is still healthy afterwards.
     await page.getByRole('button', { name: 'Clear', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Clear query' }).click();
-    await page.getByLabel('Add table').selectOption('Tags');
+    await chooseOption(page.getByLabel('Add table'), 'Tags');
     await page.getByRole('button', { name: 'Run query' }).first().click();
     await expect(results.getByText('3 rows')).toBeVisible();
+  });
+  test('computed column and a correlated NOT EXISTS subquery', async ({ page }) => {
+    await connectToDemoDatabase(page, 'Advanced');
+    await page
+      .getByRole('navigation', { name: 'Workspaces' })
+      .getByRole('link', { name: 'Query Builder' })
+      .click();
+    await chooseOption(page.getByLabel('Add table'), 'ContactDetails');
+
+    // Advanced: UPPER(first_name) as a computed column.
+    const advanced = page.getByRole('region', { name: 'Advanced' });
+    await advanced.getByRole('button', { name: /Advanced/ }).click();
+    await chooseOption(advanced.getByLabel('Add computed column'), 'function');
+    await chooseOption(page.getByLabel('Function of computed_1'), 'UPPER');
+    await chooseOption(page.getByLabel('text (argument 1) of computed_1'), {
+      label: 'ContactDetails.first_name',
+    });
+    await page.getByLabel('Name of computed column 1').fill('shout');
+
+    // Contacts without a phone: NOT EXISTS, linked on the foreign key.
+    const filters = page.getByRole('region', { name: 'Filter rows' });
+    await filters.getByRole('button', { name: 'Add filter' }).click();
+    await chooseOption(filters.getByLabel('Condition operator'), 'notExists');
+    await filters.getByRole('button', { name: 'Edit subquery' }).click();
+    await chooseOption(page.getByLabel('Add table'), 'ContactPhones');
+    await page
+      .getByRole('region', { name: 'Link to the outer query' })
+      .getByRole('button', { name: 'ContactPhones.contact_id = ContactDetails.contact_id' })
+      .click();
+    await page.getByRole('button', { name: 'Back' }).click();
+
+    const sql = page.getByLabel('SQL statement');
+    await expect(sql).toContainText('UPPER(`ContactDetails`.`first_name`) AS `shout`');
+    await expect(sql).toContainText('WHERE NOT EXISTS (');
+    await expect(sql).toContainText('`ContactPhones`.`contact_id` = `ContactDetails`.`contact_id`');
+
+    await page.keyboard.press('ControlOrMeta+Enter');
+    const results = page.getByRole('region', { name: 'Results' });
+    await expect(results.getByText('1 row')).toBeVisible();
+    await expect(results.getByText('CHLOE')).toBeVisible();
   });
 });

@@ -103,17 +103,16 @@ describe('connection management', () => {
     expect(within(sidebar()).getByRole('button', { name: 'Shop DB — Active' })).toBeInTheDocument();
 
     await user.click(screen.getAllByRole('button', { name: 'Select a database' })[0]!);
-    await user.click(await screen.findByRole('menuitemradio', { name: 'shop' }));
+    await user.click(await screen.findByRole('option', { name: 'shop' }));
 
     const totals = await screen.findByLabelText('Schema totals');
     expect(within(totals).getByText('Tables').nextElementSibling).toHaveTextContent('2');
     expect(within(totals).getByText('Views').nextElementSibling).toHaveTextContent('1');
     expect(within(totals).getByText('Relationships').nextElementSibling).toHaveTextContent('1');
-    const tables = within(sidebar()).getByRole('list', { name: 'Tables' });
-    expect(within(tables).getByText('customers')).toBeInTheDocument();
-    expect(within(sidebar()).getByRole('list', { name: 'Views' })).toHaveTextContent(
-      'recent_orders',
-    );
+    // The sidebar explorer opens on the database with its tables and views showing.
+    const tree = within(sidebar()).getByRole('tree', { name: 'Objects in shop' });
+    expect(within(tree).getByRole('treeitem', { name: /^customers/ })).toBeInTheDocument();
+    expect(within(tree).getByRole('treeitem', { name: /^recent_orders/ })).toBeInTheDocument();
 
     // The password went to the server once and is not held anywhere in the client.
     expect(
@@ -221,7 +220,7 @@ describe('connection management', () => {
     await within(main()).findByRole('heading', { name: 'Select a database' });
 
     await user.click(screen.getByRole('button', { name: 'Active connection: Shop DB' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Disconnect from Shop DB' }));
+    await user.click(await screen.findByRole('button', { name: 'Disconnect from Shop DB' }));
     expect(
       await screen.findByRole('heading', { name: 'No active MySQL connection' }),
     ).toBeInTheDocument();

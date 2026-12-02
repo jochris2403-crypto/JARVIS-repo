@@ -1,3 +1,4 @@
+import type { Connection as CoreConnection } from 'mysql2';
 import mysql, { type FieldPacket, type PoolConnection } from 'mysql2/promise';
 import type { Cell, ResultColumn, Scalar } from '@jarvis/shared';
 import type { ConnectionManager } from '../db/connection-manager.js';
@@ -22,6 +23,48 @@ export interface ExecutionResult {
   rows: Cell[][];
   durationMs: number;
 }
+
+export type TextExecutionResult =
+  | {
+      kind: 'rows';
+      columns: ResultColumn[];
+      rows: Cell[][];
+      truncated: boolean;
+      resultSets: number;
+      durationMs: number;
+    }
+  | {
+      kind: 'ok';
+      affectedRows: number;
+      changedRows: number | null;
+      insertId: number | string | null;
+      warningCount: number;
+      info: string;
+      durationMs: number;
+    };
+
+type TextOutcome = TextExecutionResult extends infer T
+  ? T extends unknown
+    ? Omit<T, 'durationMs'>
+    : never
+  : never;
+
+/** The driver's OK packet (ResultSetHeader). */
+interface OkHeader {
+  affectedRows?: number;
+  changedRows?: number;
+  insertId?: number | string;
+  warningStatus?: number;
+  info?: string;
+}
+
+const emptyRows = (): TextOutcome => ({
+  kind: 'rows',
+  columns: [],
+  rows: [],
+  truncated: false,
+  resultSets: 0,
+});
 
 const TYPE_NAMES = new Map<number, string>(
   Object.entries(mysql.Types as unknown as Record<string, number>)
@@ -164,6 +207,150 @@ export class QueryExecutor {
       this.running.delete(input.executionId);
       connection.release();
     }
+  }
+
+  /**
+   * Runs one statement typed by the user, as text (not a prepared statement, which
+   * MySQL refuses for many statement types).
+   *
+   * The statement gets a connection of its own that is destroyed afterwards, never
+   * returned to the pool, so nothing it does to the session (variables, temporary
+   * tables, an unfinished transaction) can leak into later queries. With `readOnly`
+   * the session is made READ ONLY first, so MySQL itself refuses any write.
+   * Rows are streamed and reading stops after `maxRows`.
+   */
+  async executeText(input: {
+    executionId: string;
+    connectionId: string;
+    database: string;
+    sql: string;
+    readOnly: boolean;
+    maxRows: number;
+  }): Promise<TextExecutionResult> {
+    if (this.running.has(input.executionId)) {
+      throw new AppError('CONFLICT', 'This query is already running');
+    }
+    const pool = this.manager.getPool(input.connectionId);
+    let connection: PoolConnection;
+    try {
+      connection = await pool.getConnection();
+    } catch (error) {
+      throw toQueryError(error);
+    }
+    const state: RunningQuery = {
+      connectionId: input.connectionId,
+      threadId: connection.threadId,
+      cancelled: false,
+      timedOut: false,
+    };
+
+    try {
+      await connection.query(`USE ${mysql.escapeId(input.database)}`);
+      if (input.readOnly) await connection.query('SET SESSION TRANSACTION READ ONLY');
+      // MySQL stops long SELECTs itself; the timer below covers every other statement.
+      await connection.query(`SET SESSION max_execution_time = ${Math.floor(this.timeoutMs)}`);
+    } catch (error) {
+      connection.destroy();
+      throw toQueryError(error);
+    }
+
+    this.running.set(input.executionId, state);
+    const timer = setTimeout(() => {
+      state.timedOut = true;
+      void this.kill(input.executionId, state);
+    }, this.timeoutMs + KILL_GRACE_MS);
+
+    const started = performance.now();
+    try {
+      const outcome = await this.stream(connection, input.sql, input.maxRows, () =>
+        this.kill(input.executionId, state),
+      );
+      if (state.cancelled) throw cancelledError();
+      if (state.timedOut) throw this.timeoutError();
+      if (outcome.error) throw outcome.error;
+      return { ...outcome.result, durationMs: Math.round(performance.now() - started) };
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (state.cancelled) throw cancelledError();
+      const code = (error as { code?: string }).code;
+      if (state.timedOut || code === 'ER_QUERY_TIMEOUT') throw this.timeoutError();
+      throw toQueryError(error);
+    } finally {
+      clearTimeout(timer);
+      this.running.delete(input.executionId);
+      connection.destroy();
+    }
+  }
+
+  /** Reads the first result set, or the OK packet of a statement that returns none. */
+  private stream(
+    connection: PoolConnection,
+    sql: string,
+    maxRows: number,
+    stopServer: () => Promise<void>,
+  ): Promise<{ result: TextOutcome; error?: unknown }> {
+    return new Promise((resolve) => {
+      let columns: ResultColumn[] | null = null;
+      const rows: Cell[][] = [];
+      let truncated = false;
+      let resultSets = 0;
+      let header: OkHeader | null = null;
+      let failure: unknown;
+
+      // The callback-style driver object streams rows as they arrive.
+      const query = (connection.connection as unknown as CoreConnection).query({
+        sql,
+        rowsAsArray: true,
+      });
+      query.on('fields', (fields: FieldPacket[] | undefined) => {
+        if (!Array.isArray(fields)) return;
+        resultSets++;
+        if (resultSets === 1) columns = fields.map(toColumn);
+      });
+      query.on('result', (row: unknown, index: number | undefined) => {
+        if (Array.isArray(row)) {
+          if (resultSets !== 1 || (index ?? 0) !== 0) return;
+          if (rows.length < maxRows) rows.push(row.map(toCell));
+          else if (!truncated) {
+            truncated = true;
+            // Enough rows: stop MySQL producing the rest.
+            void stopServer();
+          }
+        } else if (row && typeof row === 'object' && 'affectedRows' in row) {
+          header ??= row as OkHeader;
+        }
+      });
+      query.on('error', (error: unknown) => {
+        const code = (error as { code?: string }).code;
+        // The interruption we caused after reaching the row limit is not a failure.
+        if (truncated && code === 'ER_QUERY_INTERRUPTED') return;
+        failure ??= error;
+      });
+      query.on('end', () => {
+        if (failure) {
+          resolve({ result: emptyRows(), error: failure });
+        } else if (columns) {
+          resolve({
+            result: { kind: 'rows', columns, rows, truncated, resultSets: Math.max(resultSets, 1) },
+          });
+        } else {
+          const h: OkHeader = header ?? { affectedRows: 0 };
+          resolve({
+            result: {
+              kind: 'ok',
+              affectedRows: h.affectedRows ?? 0,
+              changedRows:
+                typeof h.changedRows === 'number' && /Changed:/.test(h.info ?? '')
+                  ? h.changedRows
+                  : null,
+              insertId: h.insertId ? h.insertId : null,
+              warningCount: h.warningStatus ?? 0,
+              info: h.info ?? '',
+            },
+          });
+        }
+      });
+    });
   }
 
   /** Requests cancellation. Returns false when the query is not (or no longer) running. */

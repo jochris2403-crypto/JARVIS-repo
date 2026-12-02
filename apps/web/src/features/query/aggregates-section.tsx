@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
-import { useQueryStore } from '@/stores/query-store';
 import { ConditionEditor } from './condition-editor';
 import {
   addAggregate,
@@ -23,6 +22,7 @@ import {
   type AggregatePick,
 } from './model';
 import { Hint, OperandSelect, RemoveButton, Section } from './parts';
+import { useBuilderScope } from './scope';
 
 const FUNCTION_LABEL: Partial<Record<AggregateFunction, string>> = {
   COUNT: 'COUNT — number of rows',
@@ -40,8 +40,7 @@ export function AggregatesSection({
   schema: DatabaseSchema;
   hasIssue: boolean;
 }) {
-  const state = useQueryStore((s) => s.builder);
-  const update = useQueryStore((s) => s.update);
+  const { state, update } = useBuilderScope();
   const aliasOf = new Map(state.tables.map((t) => [t.id, t.alias]));
   const ungrouped = ungroupedColumns(state);
   const grouping = state.aggregates.length > 0 || state.groupBy.length > 0;

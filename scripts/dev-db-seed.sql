@@ -85,6 +85,7 @@ CREATE TABLE OrderItems (
   line_total  DECIMAL(12,2) GENERATED ALWAYS AS (quantity * unit_price) STORED,
   PRIMARY KEY (item_id),
   KEY idx_item_order (order_id, region_code),
+  CONSTRAINT chk_item_quantity CHECK (quantity > 0),
   CONSTRAINT fk_item_order FOREIGN KEY (order_id, region_code) REFERENCES Orders (order_id, region_code) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB;
 
@@ -116,6 +117,11 @@ CREATE TRIGGER trg_contact_audit AFTER INSERT ON ContactDetails FOR EACH ROW
 
 CREATE FUNCTION full_name(first_name VARCHAR(80), last_name VARCHAR(80)) RETURNS VARCHAR(161) DETERMINISTIC
   RETURN CONCAT(first_name, ' ', last_name);
+
+CREATE PROCEDURE contacts_by_status(IN wanted VARCHAR(10), OUT matched INT)
+  READS SQL DATA
+  COMMENT 'Counts contacts with the given status'
+  SELECT COUNT(*) INTO matched FROM ContactDetails WHERE status = wanted;
 
 INSERT INTO ContactDetails (first_name, last_name, email, status) VALUES
   ('Asha', 'Raman', 'asha@gmail.com', 'ACTIVE'),

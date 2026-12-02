@@ -41,7 +41,7 @@ apps/server/src
 └── lib/logger.ts     structured JSON logger with mandatory redaction
 ```
 
-Also present since Phase 2: `container.ts` (wires the service graph), `services/`, `db/` (connection manager, MySQL error mapping), `introspection/`, `storage/` (connection store), `security/` (secret box). Since Phase 5: `query/` (identifier quoting, QuerySpec compiler, executor).
+Also present since Phase 2: `container.ts` (wires the service graph), `services/`, `db/` (connection manager, MySQL error mapping), `introspection/`, `storage/` (connection store), `security/` (secret box). Since Phase 5: `query/` (identifier quoting, QuerySpec compiler, executor). Since Phases 7–9: `query/ddl.ts` (pure DDL generator for structure changes), `services/` for row changes, structure, database management, history, saved queries and the overview, and `storage/` for history (`query-history.jsonl`) and saved queries (`saved-queries.json`) — both in the data directory, written atomically with 0600 permissions, never containing passwords or result rows.
 
 **Request pipeline:** `helmet` → request id → local-only guard → JSON body parser → API router → error handler.
 
@@ -54,11 +54,11 @@ Also present since Phase 2: `container.ts` (wires the service graph), `services/
 ```
 apps/web/src
 ├── main.tsx               entry
-├── app/                   route table, paths, workspace icon map
+├── app/                   route table, paths, workspace icon map, lazy-workspaces (route-level code splitting)
 ├── components/ui/         design-system primitives (Button, Dialog, Tooltip, …)
 ├── components/layout/     AppShell, Sidebar, TopBar, WorkspaceTabs, StatusBar, CommandPalette
 ├── components/brand/      logo
-├── features/<feature>/    feature-specific components (currently: system)
+├── features/<feature>/    one folder per feature: overview, schema, erd, query, data (+ data/editing), structure, manage, history, saved, system …
 ├── pages/                 routed screens
 ├── stores/                Zustand stores (ui, system, notifications)
 ├── api/                   typed fetch client + per-feature API modules
@@ -67,8 +67,10 @@ apps/web/src
 ```
 
 - **Navigation:** React Router. Each workspace is a route (`/overview`, `/schema`, `/relationships`, `/query`, `/data`, `/structure`, `/manage`), defined once in `packages/shared` (`WORKSPACES`) and consumed by the tab bar, command palette, shortcuts and settings page.
-- **State:** Zustand. `ui-store` (theme, sidebar; persisted to `localStorage`), `system-store` (API health), `notification-store` (session notification log).
+- **State:** Zustand. `ui-store` (theme, interface scale, sidebar; persisted to `localStorage`), `system-store` (API health), `notification-store` (session notification log).
 - **API client:** `apiRequest(path, { schema })` validates responses, applies a timeout, and normalises all failures into `ApiClientError` with a machine-readable `code`.
+- **Themes:** `lib/themes.ts` is the registry (standard themes plus Marvel-AI families, each with variants). The root element carries `data-theme` (which palette) and `data-mode` (dark/light, for libraries and the `dark:` variant); `styles/index.css` holds only token overrides per theme. Interface scale (50–150%) sets the root font size, and every size is in rem.
+- **Code splitting:** workspaces are loaded on first use (`app/lazy-workspaces.tsx`) inside a Suspense boundary and a `WorkspaceErrorBoundary` that offers a reload if a chunk fails to download.
 - **Health monitor:** polls `/api/health` (15 s online, 4 s offline), drives the status bar and notifies on connectivity changes.
 
 ## 5. Design system
@@ -94,9 +96,68 @@ ConnectionService ──▶ ConnectionStore   <dataDir>/connections.json, passwo
 
 - **Profiles vs sessions.** A profile is saved settings; a session is an open pool held by the server process. Several connections can be open; the UI has one _active_ connection and one active database. The browser persists only the active connection id and last-used database names.
 - **Pools** (5 connections) return dates and big numbers as strings (no silent rounding or timezone shifts) and have `multipleStatements` disabled.
-- **Introspection** runs six parallel `information_schema` queries per database, each with the schema name as a bound parameter, and assembles tables, columns, primary keys (in key order), indexes, foreign keys, routines and triggers. `TABLE_ROWS` is surfaced as `rowEstimate` because InnoDB only estimates it.
+- **Introspection** runs eight parallel `information_schema` queries per database, each with the schema name as a bound parameter, and assembles tables, columns, primary keys (in key order), indexes, foreign keys, routines and triggers. `TABLE_ROWS` is surfaced as `rowEstimate` because InnoDB only estimates it.
 - **Relationships** are derived only from declared foreign keys. A relationship is `one-to-one` when its FK columns exactly match a full-column unique index or the primary key of the child table; otherwise `many-to-one`. Inferred (name-based) relationships do not exist yet; when added they will carry a different `source` so they can never be mistaken for constraints.
 - **Session loss.** If the server restarts, sessions are gone. The web app reloads profiles whenever the API comes back online and clears a stale active connection; a `NOT_CONNECTED`/`DB_CONNECTION_FAILED` response during use does the same and notifies the user.
+
+## 6a. Schema Explorer (Phase 3)
+
+```
+DatabaseSchema ──▶ tree-model.buildTree(filter) ──▶ flattenVisible(open) ──▶ <SchemaTree> (sidebar | workspace)
+                                                                                 │ onOpen(object, section)
+                        /schema?object=<kind>:<name>&tab=<section> ◀─────────────┘
+                                   └─▶ <SchemaExplorer> ──▶ details by kind ──▶ GET …/objects/:kind/:name/ddl
+                                                                             └─▶ POST …/tables/:table/count
+```
+
+- **`tree-model.ts` (pure).** Builds the §6 hierarchy from the loaded schema and applies search (object names, optionally column names) and kind filters; reports which nodes must open to reveal matches. Node ids are path-like and stable, so expansion state survives a schema refresh. Shared helpers (key markers per column, relationships in/out, constraint lists, signatures) also feed the details panel.
+- **`SchemaTree`.** A flat list of `treeitem`s with `aria-level/posinset/setsize` and roving tabindex. Each tree (sidebar, workspace) keeps its own search, filters and expansion, keyed by connection and database; while searching, expansion starts from "reveal the results" and the normal state is left untouched. Rows are memoised and receive handlers that never change identity, so a change re-renders only the rows it affects. There is one right-click menu per tree (told which row was clicked as it opens), and a row's "⋯" dropdown is mounted only while open. Menus are portalled but React events still bubble to their React ancestors, so menu content stops clicks and keys from reaching the row or the tree's key handler.
+- **Object actions** (`use-object-actions.ts`) are one list rendered as a right-click menu and as a "⋯" dropdown (keyboard: Shift+F10 / Menu key). The Relationship Designer hand-off sets a pending focus that the designer consumes after its own reset and initial layout.
+- **URL as state.** The chosen object and tab live in the query string, so views can be linked, reloaded and navigated with back/forward. An object that no longer exists after a refresh shows a "not found" state.
+- **Server side** (`services/schema-object.service.ts`). Names are resolved against the introspected schema (exact, then case-insensitive for servers with `lower_case_table_names`) before `quoteIdentifier()` puts them into `SHOW CREATE` or `COUNT(*)`. Privilege errors and NULL routine bodies become `ddl: null`. Counts reuse the query executor's time limit and `KILL QUERY` cancellation.
+- **Introspection additions.** CHECK constraints are read through `optionalQuery()`: a server without `information_schema.CHECK_CONSTRAINTS` (MySQL < 8.0.16) or with different columns (MariaDB) yields none instead of failing the schema read. Aliases avoid reserved words (`RETURNS`, `DETERMINISTIC`).
+
+## 6b. Data Explorer (Phase 6)
+
+```
+grid state (DataView) ──spec.ts──▶ page QuerySpec ──▶ query/execute ──▶ one page of rows
+                         │         count QuerySpec (only when filtered) ──▶ COUNT(*)
+                         │         record QuerySpec (by primary key)
+                         └──────▶ export QuerySpec ──▶ POST exports ──▶ one-time GET ──▶ streamed CSV/JSON
+```
+
+- **No second query engine.** The Data Explorer describes what it needs as QuerySpecs (`features/data/spec.ts`, pure and unit-tested), so table/column validation, identifier quoting and bound parameters are the query builder's. Each spec is also checked against the shared `querySpecSchema` in tests.
+- **Stable paging.** The user's sort is always followed by the primary key, so `ORDER BY … LIMIT … OFFSET` can't repeat or skip rows between pages. Tables and views without a key are labelled as such, and their selection is page-local.
+- **Fetched columns.** Only visible columns plus the key are read; hidden wide text/blob columns cost nothing. The record view reads the full row by key.
+- **Filters.** Global search is an OR of literal `contains` over text, numeric and temporal columns (chunked into groups of 100; binary, JSON, spatial and bit columns are skipped). Header filters accept `=`, `!=`, `>`, `>=`, `<`, `<=`, `a..b`, `NULL`, `!NULL`, otherwise "contains" (text) or "equals" (numbers). Values for numeric columns are validated first (MySQL would compare `int = 'abc'` as 0) and sent as text, so no digit is lost. Search, header filters and the filter builder (AND/OR rules) are ANDed.
+- **Requests.** Search and header filters are debounced (300 ms); a superseded page or count request is aborted, which also kills its query on the server, so typing never piles statements onto the 5-connection pool. The count runs only when the filter changes, never on paging; unfiltered tables show the InnoDB estimate (or an exact count on request), and a short last page pins the exact total.
+- **Grid.** TanStack Table v8 manages column sizing; rows and columns are virtualised with TanStack Virtual; rows are memoised with stable handlers, so scrolling mounts new rows without repainting old ones (measured 60 fps on 60 columns × 1,000 rows). Column order, visibility, widths and page size persist per table in `localStorage`; filters do not (they can contain data values).
+- **URL.** `?table=` and, for foreign-key hand-offs, `?where=` (validated on read) — back/forward retrace navigation along relationships.
+- **Exports** stream from the server (§ API) to a one-time link opened by the browser, so files of any size go straight to disk.
+
+## 6c. Record editing (Phase 7)
+
+```
+grid / form / bulk dialog ──▶ pending-store (in memory) ──Review──▶ changes/preview ──▶ statements + affected-row counts + warnings
+                                                          └─Apply (confirm, expected counts)──▶ one transaction ──▶ results / rollback
+```
+
+- Changes are typed operations (`insert`, `update`, `delete`) keyed by `rowIdentity(table)` — the primary key, else a NOT NULL unique key — computed by the same shared function in browser and server.
+- **Preview** builds the parameterized statements, counts the rows each will touch (and one level of ON DELETE CASCADE / SET NULL / RESTRICT children), and warns about vanished rows, duplicates, non-transactional engines and triggers.
+- **Apply** runs every change in one transaction. Each change's rows are re-counted `FOR UPDATE` and compared with the counts the user saw; any mismatch or MySQL error rolls back and names the failing change (`CONFLICT` / `DB_QUERY_FAILED`).
+
+## 6d. Table Structure and Database Management (Phase 8)
+
+- **Structured changes only.** Both workspaces send a typed change (`packages/shared/src/schemas/structure.ts`, `manage.ts`). The server resolves every existing name against the introspected schema, quotes identifiers with `quoteIdentifier`, validates column types against a whitelist grammar, escapes literals, and generates the DDL (`query/ddl.ts` is pure and unit-tested; editing a column with nothing changed reproduces `SHOW CREATE TABLE` byte for byte).
+- **Preview → apply.** `preview` returns the statements, a risk level (`safe`/`caution`/`destructive`) and plain-language consequences; `apply` requires `confirm: true`. Structure apply regenerates the SQL from the current schema and answers `409` with the new SQL if it differs from what was previewed. Drops of tables and databases need the name typed, checked on the server too.
+- User-written bodies exist only where MySQL requires one (view SELECT, routine and trigger bodies). A view body must classify as exactly one read-only SELECT.
+- After any apply the server schema cache is cleared and the browser reloads the schema, so every workspace sees the change.
+
+## 6e. History, saved queries and overview (Phase 9)
+
+- **History** is recorded by the browser once per finished, failed or cancelled builder run (visual or SQL) and stored server-side, capped at 500 entries per connection. Passwords in SQL (`IDENTIFIED BY`, `SET PASSWORD`, …) are masked before storage.
+- **Saved queries** keep the SQL text and, for visual queries, the builder state as `{ version, state }`. Reopening renumbers ids and runs `normalizeBuilderState`, which fills defaults at every level; a state that no longer fits opens as SQL with a warning.
+- **Overview** reads each section separately; sections the account may not read are listed as unavailable rather than failing the page. No estimated or invented figures.
 
 ## 7. Visual query builder (Phase 5)
 
@@ -108,10 +169,12 @@ Builder UI ──QuerySpec──▶ compile endpoint ──▶ compiler ──�
 ```
 
 - **Editing model vs wire format** (`apps/web/src/features/query/model.ts`). The UI edits a `BuilderState` whose clauses refer to tables by node id, so renaming an alias or removing a table updates every dependent clause. Pure functions transform it; `validate()` reports what is incomplete; `toSpec()` produces the `QuerySpec` only when it is valid.
-- **Compiler** (`apps/server/src/query/compiler.ts`). Every table and column must exist in the schema the server introspected; identifiers are emitted only through `quoteIdentifier()`; every literal becomes a `?` parameter. The only values written into SQL text are `LIMIT`/`OFFSET` (schema-validated integers), fixed keywords, and the `GROUP_CONCAT` separator (restricted by the schema to characters safe in a string literal under any SQL mode). `displaySql` inlines escaped values for reading and is never executed.
+- **Compiler** (`apps/server/src/query/compiler.ts`). Every table and column must exist in the schema the server introspected; identifiers are emitted only through `quoteIdentifier()`; every literal becomes a `?` parameter. The only values written into SQL text are `LIMIT`/`OFFSET` (schema-validated integers), fixed keywords, and the `GROUP_CONCAT` separator (restricted by the schema to characters safe in a string literal under any SQL mode). `displaySql` inlines escaped values for reading; the builder never executes it. "Edit as SQL" copies it into the SQL editor, where it runs as typed SQL with the same results (tested), assuming the server's SQL mode does not include `NO_BACKSLASH_ESCAPES`.
 - **Executor** (`apps/server/src/query/executor.ts`). Runs the statement as a server-side prepared statement on a dedicated pooled connection, so its MySQL thread id is known. Time limit: a `MAX_EXECUTION_TIME` optimizer hint, backed by a server timer that issues `KILL QUERY` (for servers that ignore the hint). Cancel: `KILL QUERY` from a second connection — it stops the statement and keeps the session. Closing the browser tab or aborting the request cancels the query too.
 - **Schema cache.** `ConnectionService` keeps the last schema read per connection and database, so the SQL preview compiles on each edit without touching MySQL. It is refreshed whenever the client reloads the schema and dropped on disconnect.
 - **Result size.** `LIMIT` is mandatory and capped at 1,000 rows per run; the result panel pages with `OFFSET`. The SQL shown is always exactly what runs — the server never silently rewrites a query.
+- **Typed SQL** (`services/sql.service.ts`, `QueryExecutor.executeText`, `packages/shared/src/schemas/sql.ts`). The Query Builder's SQL mode sends statement text to a separate endpoint; the QuerySpec endpoints still accept no SQL. Guards: one statement per request (`multipleStatements` stays off in the driver); a deny-by-default classifier decides read vs write, and writes need `confirmWrite` (the UI shows the statement and warnings first); transaction control and session settings are refused. Each statement runs as text (not prepared) on a pooled connection that is **destroyed afterwards**, so session state — variables, temporary tables, an open transaction — never leaks into later queries. Time limit: `SET SESSION max_execution_time` for SELECTs plus the `KILL QUERY` timer for everything (a killed write is rolled back). Rows are streamed and reading stops at 1,000 (`KILL QUERY` stops the rest). After DDL or `CALL` the schema cache is dropped and the client reloads the schema.
+- **Live mode** (`features/query/live.ts`, `use-live-polling.ts`). Re-runs the last executed spec on an interval (1–30 s), one run at a time — the next is scheduled only when the previous one has finished — and only while the Query Builder is on screen and the browser tab is visible. Polls are quiet (the current rows stay up) and abortable; a manual run supersedes one in flight, and any error turns Live off with a notification. Each new result is diffed with the previous one: rows are matched by the main table's primary key when a single-table result includes it (so an insert at the top doesn't mark every row changed), otherwise by position; changed cells and new rows flash. MySQL has no push notifications for query results, so "live" means at most one interval behind.
 - **Not implemented** (and not offered in the UI): subqueries, EXISTS, UNION, CASE and other scalar expressions/functions, window functions, CTEs, JSON functions; saving queries and history (Phase 9).
 
 ## 8. Relationship diagram (Phase 4)
@@ -148,10 +211,17 @@ Builder UI ──QuerySpec──▶ compile endpoint ──▶ compiler ──�
 - Losing the key makes stored passwords unrecoverable; JARVIS reports this and asks for the password to be re-entered.
 - The CA certificate and all non-password settings are stored in plain text.
 
-### Planned (design agreed)
+### Destructive operations
 
-- **Destructive operations:** two-step preview → confirm with a server-issued token; affected-row counts shown before execution.
-- **Read-only mode:** the per-connection flag is stored and shown today; server-side enforcement lands with the first write operation (Phase 7). It is a safety net, not a privilege system — the MySQL account's grants remain the real boundary.
+Record, structure and management changes all follow preview → explicit confirmation → apply, with stale checks (re-counted rows for record changes, regenerated SQL for structure changes) instead of a server-issued token. Typed SQL confirms writes in the client and requires `confirmWrite`, but does not show affected-row counts before running.
+
+### Read-only connections
+
+Enforced on the server for every write path — typed SQL, record changes, structure changes and database management (`READ_ONLY`). For typed SQL, any statement the classifier does not prove to be a read is refused with `READ_ONLY`, and every statement runs in a `SET SESSION TRANSACTION READ ONLY` session, so MySQL itself refuses a write the classifier missed (temporary tables excepted, as MySQL allows them). It is a safety net, not a privilege system — the MySQL account's grants remain the real boundary.
+
+### Typed SQL and sign-in
+
+Anyone who can sign in can run any statement the MySQL account is allowed to run, including DDL and `DROP`. When JARVIS is reachable from other machines, connect with an account whose grants match what those users should be able to do, or mark the connection read-only.
 
 ### Required before multi-user use
 
@@ -159,11 +229,11 @@ Multiple user accounts and per-user authorization over connections (today one sh
 
 ## 10. Testing strategy
 
-| Layer           | Tool                           | Scope                                                                          |
-| --------------- | ------------------------------ | ------------------------------------------------------------------------------ |
-| Unit            | Vitest                         | Pure logic (shared constants, logger redaction, utils, later the SQL compiler) |
-| API integration | Vitest + Supertest             | `createApp()` in-process: routes, errors, security guard                       |
-| Component       | Vitest + React Testing Library | The routed app in jsdom with `fetch` stubbed                                   |
-| End-to-end      | Playwright                     | Real browser against the real dev stack                                        |
+| Layer           | Tool                           | Scope                                                                                                             |
+| --------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Unit            | Vitest                         | Pure logic (shared schemas, logger redaction, utils, QuerySpec compiler, DDL generator, builder-state normaliser) |
+| API integration | Vitest + Supertest             | `createApp()` in-process: routes, errors, security guard                                                          |
+| Component       | Vitest + React Testing Library | The routed app in jsdom with `fetch` stubbed                                                                      |
+| End-to-end      | Playwright                     | Real browser against the real dev stack                                                                           |
 
-MySQL-backed tests (server integration and end-to-end) run against a project-local MySQL instance created by `npm run db:init` and are skipped when it is not set up. End-to-end tests start their own stack on ports 5183/4320 with a throwaway data directory.
+Tests that write create a throwaway database (`jarvis_<feature>test_<id>`, `jarvis_e2e_<id>`) and drop it afterwards; `jarvis_demo` is only ever read. MySQL-backed tests (server integration and end-to-end) run against a project-local MySQL instance created by `npm run db:init` and are skipped when it is not set up. End-to-end tests start their own stack on ports 5183/4320 with a throwaway data directory.

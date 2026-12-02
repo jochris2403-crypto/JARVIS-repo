@@ -9,10 +9,10 @@ export const DropdownMenuGroup = Menu.Group;
 export const DropdownMenuSub = Menu.Sub;
 export const DropdownMenuRadioGroup = Menu.RadioGroup;
 
-const contentClass =
+export const menuContentClass =
   'z-50 min-w-48 overflow-hidden rounded-lg border border-border-strong bg-surface-overlay p-1 text-fg shadow-overlay data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97] data-[state=closed]:animate-out data-[state=closed]:fade-out-0';
 
-const itemClass =
+export const menuItemClass =
   'relative flex h-7 cursor-default select-none items-center gap-2 rounded-md px-2 text-sm outline-none transition-colors data-[highlighted]:bg-surface-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-fg-muted';
 
 export function DropdownMenuContent({
@@ -22,7 +22,11 @@ export function DropdownMenuContent({
 }: ComponentProps<typeof Menu.Content>) {
   return (
     <Menu.Portal>
-      <Menu.Content sideOffset={sideOffset} className={cn(contentClass, className)} {...props} />
+      <Menu.Content
+        sideOffset={sideOffset}
+        className={cn(menuContentClass, className)}
+        {...props}
+      />
     </Menu.Portal>
   );
 }
@@ -35,7 +39,7 @@ export function DropdownMenuItem({
   return (
     <Menu.Item
       className={cn(
-        itemClass,
+        menuItemClass,
         destructive && 'text-danger data-[highlighted]:bg-danger-muted [&_svg]:text-danger',
         className,
       )}
@@ -50,12 +54,27 @@ export function DropdownMenuRadioItem({
   ...props
 }: ComponentProps<typeof Menu.RadioItem>) {
   return (
-    <Menu.RadioItem className={cn(itemClass, 'pr-7', className)} {...props}>
+    <Menu.RadioItem className={cn(menuItemClass, 'pr-7', className)} {...props}>
       {children}
       <Menu.ItemIndicator className="absolute right-2 flex items-center">
         <Check className="!text-accent" />
       </Menu.ItemIndicator>
     </Menu.RadioItem>
+  );
+}
+
+export function DropdownMenuCheckboxItem({
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof Menu.CheckboxItem>) {
+  return (
+    <Menu.CheckboxItem className={cn(menuItemClass, 'pr-7', className)} {...props}>
+      {children}
+      <Menu.ItemIndicator className="absolute right-2 flex items-center">
+        <Check className="!text-accent" />
+      </Menu.ItemIndicator>
+    </Menu.CheckboxItem>
   );
 }
 
@@ -66,7 +85,7 @@ export function DropdownMenuSubTrigger({
 }: ComponentProps<typeof Menu.SubTrigger>) {
   return (
     <Menu.SubTrigger
-      className={cn(itemClass, 'data-[state=open]:bg-surface-hover', className)}
+      className={cn(menuItemClass, 'data-[state=open]:bg-surface-hover', className)}
       {...props}
     >
       {children}
@@ -81,7 +100,7 @@ export function DropdownMenuSubContent({
 }: ComponentProps<typeof Menu.SubContent>) {
   return (
     <Menu.Portal>
-      <Menu.SubContent className={cn(contentClass, className)} {...props} />
+      <Menu.SubContent className={cn(menuContentClass, className)} {...props} />
     </Menu.Portal>
   );
 }

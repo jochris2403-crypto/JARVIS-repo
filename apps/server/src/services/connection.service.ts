@@ -108,6 +108,16 @@ export class ConnectionService {
     return this.schemaCache.get(cacheKey(id, database)) ?? this.schema(id, database);
   }
 
+  /** Whether the saved connection forbids writes (enforced for typed SQL). */
+  isReadOnly(id: string): boolean {
+    return this.store.get(id).readOnly;
+  }
+
+  /** Forgets the cached schema after a statement that may have changed it. */
+  invalidateSchema(id: string, database: string): void {
+    this.schemaCache.delete(cacheKey(id, database));
+  }
+
   private async closeSession(id: string): Promise<void> {
     await this.manager.disconnect(id);
     for (const key of this.schemaCache.keys()) {

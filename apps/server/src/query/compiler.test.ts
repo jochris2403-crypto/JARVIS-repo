@@ -1,4 +1,11 @@
-import type { ColumnInfo, DatabaseSchema, QuerySpec, TableInfo } from '@jarvis/shared';
+import type {
+  ColumnInfo,
+  DatabaseSchema,
+  QuerySpec,
+  SelectCore,
+  SubquerySpec,
+  TableInfo,
+} from '@jarvis/shared';
 import { querySpecSchema } from '@jarvis/shared';
 import { describe, expect, it } from 'vitest';
 import { compileQuery } from './compiler.js';
@@ -33,10 +40,13 @@ function table(name: string, columns: ColumnInfo[]): TableInfo {
     collation: null,
     comment: '',
     createdAt: null,
+    updatedAt: null,
+    autoIncrement: null,
     columns,
     primaryKey: [],
     indexes: [],
     foreignKeys: [],
+    checks: [],
   };
 }
 
@@ -61,6 +71,11 @@ const schema: DatabaseSchema = {
       column('email_address'),
     ]),
     table('odd`name', [column('we`ird'), column('question?')]),
+    table('Profiles', [
+      column('contact_id', 'int'),
+      column('settings', 'json'),
+      column('born', 'date'),
+    ]),
   ],
   relationships: [],
   routines: [],
@@ -561,5 +576,818 @@ describe('compileQuery — safety', () => {
         },
       }),
     ).toThrow(/use HAVING/);
+  });
+
+  it('matches text literally: %, _ and the escape character are escaped, in any SQL mode', () => {
+    const where = (
+      operator: 'contains' | 'notContains' | 'startsWith' | 'endsWith',
+      value: string,
+    ) =>
+      compile({
+        where: {
+          kind: 'group',
+          op: 'and',
+          items: [
+            {
+              kind: 'condition',
+              left: colOp('ContactDetails', 'first_name'),
+              operator,
+              right: { kind: 'value', value },
+            },
+          ],
+        },
+      });
+    const contains = where('contains', 'user_id 50%!');
+    expect(contains.sql).toContain("`ContactDetails`.`first_name` LIKE ? ESCAPE '!'");
+    expect(contains.params).toEqual(['%user!_id 50!%!!%']);
+    expect(where('startsWith', 'ab').params).toEqual(['ab%']);
+    expect(where('endsWith', 'ab').params).toEqual(['%ab']);
+    expect(where('notContains', 'x').sql).toContain("NOT LIKE ? ESCAPE '!'");
+  });
+
+  it('text matching needs a value, not a column', () => {
+    expect(() =>
+      compile({
+        where: {
+          kind: 'group',
+          op: 'and',
+          items: [
+            {
+              kind: 'condition',
+              left: colOp('ContactDetails', 'first_name'),
+              operator: 'contains',
+              right: { kind: 'column', column: col('ContactDetails', 'status') },
+            },
+          ],
+        },
+      }),
+    ).toThrow();
+  });
+});
+
+const where = (...items: unknown[]) => ({ kind: 'group', op: 'and', items }) as QuerySpec['where'];
+const value = (v: string | number) => ({ kind: 'value' as const, value: v });
+const colExpr = (t: string, c: string) => ({ kind: 'column' as const, column: col(t, c) });
+
+describe('compileQuery — computed columns and functions', () => {
+  it('compiles whitelisted functions and arithmetic with bound values', () => {
+    const { sql, params, displaySql } = compile({
+      from: { table: 'ContactDetails', alias: 'c' },
+      select: [
+        {
+          kind: 'expression',
+          alias: 'label',
+          expr: {
+            kind: 'function',
+            fn: 'CONCAT',
+            args: [
+              { kind: 'function', fn: 'UPPER', args: [colExpr('c', 'first_name')] },
+              value(' – '),
+              colExpr('c', 'status'),
+            ],
+          },
+        },
+        {
+          kind: 'expression',
+          alias: 'with tax',
+          expr: {
+            kind: 'function',
+            fn: 'ROUND',
+            args: [
+              {
+                kind: 'arithmetic',
+                op: 'multiply',
+                left: colExpr('c', 'balance'),
+                right: value('1.2'),
+              },
+              value('2'),
+            ],
+          },
+        },
+      ],
+      where: where({
+        kind: 'condition',
+        left: {
+          kind: 'expression',
+          expr: { kind: 'function', fn: 'LOWER', args: [colExpr('c', 'status')] },
+        },
+        operator: 'eq',
+        right: { kind: 'value', value: 'active' },
+      }),
+    });
+    expect(sql).toBe(
+      [
+        'SELECT',
+        '  CONCAT(UPPER(`c`.`first_name`), ?, `c`.`status`) AS `label`,',
+        '  ROUND((`c`.`balance` * ?), ?) AS `with tax`',
+        'FROM `crm`.`ContactDetails` AS `c`',
+        'WHERE LOWER(`c`.`status`) = ?',
+        'LIMIT 100',
+      ].join('\n'),
+    );
+    // Numeric positions get numbers; text stays text.
+    expect(params).toEqual([' – ', 1.2, 2, 'active']);
+    expect(displaySql).toContain("CONCAT(UPPER(`c`.`first_name`), ' – ', `c`.`status`)");
+  });
+
+  it('compiles CASE, CAST and date functions', () => {
+    const { sql, params } = compile({
+      from: { table: 'ContactDetails', alias: 'c' },
+      select: [
+        {
+          kind: 'expression',
+          alias: 'band',
+          expr: {
+            kind: 'case',
+            branches: [
+              {
+                when: where({
+                  kind: 'condition',
+                  left: colOp('c', 'age'),
+                  operator: 'lt',
+                  right: { kind: 'value', value: '18' },
+                })!,
+                then: value('minor'),
+              },
+            ],
+            else: value('adult'),
+          },
+        },
+        {
+          kind: 'expression',
+          alias: 'n',
+          expr: { kind: 'cast', expr: colExpr('c', 'status'), as: 'decimal', scale: 3 },
+        },
+        {
+          kind: 'expression',
+          alias: 'born',
+          expr: {
+            kind: 'function',
+            fn: 'DATE_FORMAT',
+            args: [colExpr('c', 'first_name'), value('%d/%m/%Y')],
+          },
+        },
+        { kind: 'expression', alias: 'today', expr: { kind: 'function', fn: 'CURDATE', args: [] } },
+      ],
+    });
+    expect(sql).toContain('  CASE WHEN `c`.`age` < ? THEN ? ELSE ? END AS `band`,');
+    expect(sql).toContain('  CAST(`c`.`status` AS DECIMAL(65, 3)) AS `n`,');
+    expect(sql).toContain('  DATE_FORMAT(`c`.`first_name`, ?) AS `born`,');
+    expect(sql).toContain('  CURDATE() AS `today`');
+    expect(params).toEqual([18, 'minor', 'adult', '%d/%m/%Y']);
+  });
+
+  it('rejects wrong arity, unsafe date formats and unknown functions', () => {
+    const select = (expr: unknown) =>
+      ({ select: [{ kind: 'expression', alias: 'x', expr }] }) as Partial<QuerySpec>;
+    expect(() => compile(select({ kind: 'function', fn: 'UPPER', args: [] }))).toThrow(
+      /UPPER takes 1 argument/,
+    );
+    expect(() =>
+      compile(
+        select({
+          kind: 'function',
+          fn: 'DATE_FORMAT',
+          args: [colExpr('ContactDetails', 'status'), value("%Y'); DROP TABLE x; --")],
+        }),
+      ),
+    ).toThrow(/DATE_FORMAT needs a format/);
+    expect(() =>
+      compile(
+        select({
+          kind: 'function',
+          fn: 'DATE_FORMAT',
+          args: [colExpr('ContactDetails', 'status'), colExpr('ContactDetails', 'status')],
+        }),
+      ),
+    ).toThrow(/DATE_FORMAT needs a format/);
+    const bad = (expr: unknown) =>
+      querySpecSchema.safeParse({ ...spec(), select: [{ kind: 'expression', alias: 'x', expr }] })
+        .success;
+    expect(bad({ kind: 'function', fn: 'SLEEP', args: [value(5)] })).toBe(false);
+    expect(bad({ kind: 'function', fn: 'LOAD_FILE', args: [value('/etc/passwd')] })).toBe(false);
+    expect(bad({ kind: 'cast', expr: value(1), as: 'BINARY) UNION SELECT 1 --' })).toBe(false);
+    expect(bad({ kind: 'cast', expr: value(1), as: 'decimal', scale: 99 })).toBe(false);
+    expect(bad({ kind: 'arithmetic', op: '||', left: value(1), right: value(2) })).toBe(false);
+    // A computed column must be named.
+    expect(
+      querySpecSchema.safeParse({ ...spec(), select: [{ kind: 'expression', expr: value(1) }] })
+        .success,
+    ).toBe(false);
+  });
+
+  it('keeps aggregates out of WHERE and lets HAVING use computed expressions', () => {
+    const ratio = {
+      kind: 'arithmetic' as const,
+      op: 'divide' as const,
+      left: {
+        kind: 'aggregate' as const,
+        aggregate: { fn: 'SUM' as const, column: col('c', 'balance'), distinct: false },
+      },
+      right: {
+        kind: 'aggregate' as const,
+        aggregate: { fn: 'COUNT' as const, column: null, distinct: false },
+      },
+    };
+    const condition = {
+      kind: 'condition',
+      left: { kind: 'expression', expr: ratio },
+      operator: 'gt',
+      right: { kind: 'value', value: '10' },
+    };
+    expect(() =>
+      compile({ from: { table: 'ContactDetails', alias: 'c' }, where: where(condition) }),
+    ).toThrow(/use HAVING/);
+    const { sql, params } = compile({
+      from: { table: 'ContactDetails', alias: 'c' },
+      groupBy: [col('c', 'status')],
+      having: where(condition),
+    });
+    expect(sql).toContain('HAVING (SUM(`c`.`balance`) / COUNT(*)) > ?');
+    expect(params).toEqual([10]);
+  });
+});
+
+describe('compileQuery — JSON', () => {
+  it('extracts a JSON path and filters with JSON_CONTAINS, all as parameters', () => {
+    const extract = {
+      kind: 'json' as const,
+      column: col('p', 'settings'),
+      path: '$.theme.colors[0]',
+      unquote: true,
+    };
+    const { sql, params } = compile({
+      from: { table: 'Profiles', alias: 'p' },
+      select: [{ kind: 'expression', alias: 'colour', expr: extract }],
+      where: where(
+        {
+          kind: 'condition',
+          left: { kind: 'expression', expr: extract },
+          operator: 'eq',
+          right: { kind: 'value', value: 'red' },
+        },
+        {
+          kind: 'jsonContains',
+          left: colOp('p', 'settings'),
+          candidate: 'true',
+          path: '$.newsletter',
+          not: false,
+        },
+        { kind: 'jsonContains', left: colOp('p', 'settings'), candidate: '["x"]', not: true },
+      ),
+      orderBy: [{ expr: { kind: 'expression', expr: extract }, direction: 'desc' }],
+    });
+    expect(sql).toContain('  JSON_UNQUOTE(JSON_EXTRACT(`p`.`settings`, ?)) AS `colour`');
+    expect(sql).toContain('WHERE JSON_UNQUOTE(JSON_EXTRACT(`p`.`settings`, ?)) = ?');
+    expect(sql).toContain('  AND JSON_CONTAINS(`p`.`settings`, ?, ?)');
+    expect(sql).toContain('  AND NOT JSON_CONTAINS(`p`.`settings`, ?)');
+    expect(sql).toContain('ORDER BY JSON_UNQUOTE(JSON_EXTRACT(`p`.`settings`, ?)) DESC');
+    expect(params).toEqual([
+      '$.theme.colors[0]',
+      '$.theme.colors[0]',
+      'red',
+      'true',
+      '$.newsletter',
+      '["x"]',
+      '$.theme.colors[0]',
+    ]);
+  });
+
+  it('validates paths, JSON candidates and the column type', () => {
+    const path = (p: string) =>
+      querySpecSchema.safeParse({
+        ...spec({ from: { table: 'Profiles', alias: 'p' } }),
+        select: [
+          {
+            kind: 'expression',
+            alias: 'x',
+            expr: { kind: 'json', column: col('p', 'settings'), path: p, unquote: true },
+          },
+        ],
+      }).success;
+    expect(path('$')).toBe(true);
+    expect(path('$.a.b[0]')).toBe(true);
+    expect(path('$.tags[*]')).toBe(true);
+    expect(path("$.a') OR 1=1 --")).toBe(false);
+    expect(path('a.b')).toBe(false);
+    expect(path('$."quoted key"')).toBe(false);
+    const contains = (candidate: string, p?: string) =>
+      querySpecSchema.safeParse({
+        ...spec(),
+        where: where({
+          kind: 'jsonContains',
+          left: colOp('ContactDetails', 'status'),
+          candidate,
+          path: p,
+          not: false,
+        }),
+      }).success;
+    expect(contains('"dark"')).toBe(true);
+    expect(contains('dark')).toBe(false);
+    expect(contains('1', '$.a[*]')).toBe(false);
+    expect(() =>
+      compile({
+        from: { table: 'ContactDetails', alias: 'c' },
+        select: [
+          {
+            kind: 'expression',
+            alias: 'x',
+            expr: { kind: 'json', column: col('c', 'age'), path: '$.a', unquote: true },
+          },
+        ],
+      }),
+    ).toThrow(/not a JSON or text column/);
+  });
+});
+
+describe('compileQuery — window functions', () => {
+  const ranked = {
+    kind: 'window' as const,
+    fn: 'ROW_NUMBER' as const,
+    partitionBy: [colExpr('c', 'status')],
+    orderBy: [{ expr: colExpr('c', 'age'), direction: 'desc' as const }],
+  };
+
+  it('compiles OVER (PARTITION BY … ORDER BY …) and LAG with an offset', () => {
+    const { sql } = compile({
+      from: { table: 'ContactDetails', alias: 'c' },
+      select: [
+        { kind: 'expression', alias: 'rank in status', expr: ranked },
+        {
+          kind: 'expression',
+          alias: 'previous',
+          expr: {
+            kind: 'window',
+            fn: 'LAG',
+            arg: colExpr('c', 'balance'),
+            offset: 2,
+            partitionBy: [],
+            orderBy: [{ expr: colExpr('c', 'contact_id'), direction: 'asc' }],
+          },
+        },
+        {
+          kind: 'expression',
+          alias: 'total',
+          expr: {
+            kind: 'window',
+            fn: 'SUM',
+            arg: colExpr('c', 'balance'),
+            partitionBy: [],
+            orderBy: [],
+          },
+        },
+        {
+          kind: 'expression',
+          alias: 'rows',
+          expr: { kind: 'window', fn: 'COUNT', partitionBy: [], orderBy: [] },
+        },
+      ],
+      orderBy: [{ expr: { kind: 'output', name: 'rank in status' }, direction: 'asc' }],
+    });
+    expect(sql).toContain(
+      '  ROW_NUMBER() OVER (PARTITION BY `c`.`status` ORDER BY `c`.`age` DESC) AS `rank in status`,',
+    );
+    expect(sql).toContain(
+      '  LAG(`c`.`balance`, 2) OVER (ORDER BY `c`.`contact_id` ASC) AS `previous`,',
+    );
+    expect(sql).toContain('  SUM(`c`.`balance`) OVER () AS `total`,');
+    expect(sql).toContain('  COUNT(*) OVER () AS `rows`');
+    expect(sql).toContain('ORDER BY `rank in status` ASC');
+  });
+
+  it('rejects window functions outside SELECT/ORDER BY and on servers older than MySQL 8', () => {
+    expect(() =>
+      compile({
+        from: { table: 'ContactDetails', alias: 'c' },
+        where: where({
+          kind: 'condition',
+          left: { kind: 'expression', expr: ranked },
+          operator: 'eq',
+          right: { kind: 'value', value: 1 },
+        }),
+      }),
+    ).toThrow(/Window functions can only be used/);
+    const withWindow = spec({
+      from: { table: 'ContactDetails', alias: 'c' },
+      select: [{ kind: 'expression', alias: 'r', expr: ranked }],
+    });
+    expect(() => compileQuery(withWindow, schema, { serverVersion: '5.7.44-log' })).toThrow(
+      'Window functions need MySQL 8.0 or later (or MariaDB 10.2 or later); this server runs 5.7.44-log.',
+    );
+    expect(() =>
+      compileQuery(withWindow, schema, { serverVersion: '5.5.5-10.1.48-MariaDB' }),
+    ).toThrow(/need MySQL 8.0/);
+    expect(() =>
+      compileQuery(withWindow, schema, { serverVersion: '10.6.12-MariaDB' }),
+    ).not.toThrow();
+    expect(() => compileQuery(withWindow, schema, { serverVersion: '8.0.45' })).not.toThrow();
+    expect(() => compileQuery(withWindow, schema, { serverVersion: null })).not.toThrow();
+    expect(() =>
+      compile({
+        select: [
+          {
+            kind: 'expression',
+            alias: 'r',
+            expr: { ...ranked, arg: colExpr('ContactDetails', 'age') },
+          },
+        ],
+      }),
+    ).toThrow(/takes no value/);
+    expect(() =>
+      compile({
+        select: [
+          {
+            kind: 'expression',
+            alias: 'r',
+            expr: { kind: 'window', fn: 'LAG', partitionBy: [], orderBy: [] },
+          },
+        ],
+      }),
+    ).toThrow(/LAG needs a value/);
+  });
+});
+
+describe('compileQuery — subqueries', () => {
+  const phones = (overrides: object = {}): SubquerySpec => ({
+    distinct: false,
+    from: { table: 'ContactPhones', alias: 'p' },
+    joins: [],
+    select: [],
+    where: null,
+    groupBy: [],
+    having: null,
+    ...overrides,
+  });
+
+  it('compiles IN (subquery) with its own bound values', () => {
+    const { sql, params } = compile({
+      from: { table: 'ContactDetails', alias: 'c' },
+      where: where(
+        {
+          kind: 'condition',
+          left: colOp('c', 'status'),
+          operator: 'eq',
+          right: { kind: 'value', value: 'ACTIVE' },
+        },
+        {
+          kind: 'condition',
+          left: colOp('c', 'contact_id'),
+          operator: 'notIn',
+          subquery: phones({
+            select: [{ kind: 'column', column: col('p', 'contact_id') }],
+            where: where({
+              kind: 'condition',
+              left: colOp('p', 'country_code'),
+              operator: 'eq',
+              right: { kind: 'value', value: '+91' },
+            }),
+          }),
+        },
+      ),
+    });
+    expect(sql).toBe(
+      [
+        'SELECT',
+        '  *',
+        'FROM `crm`.`ContactDetails` AS `c`',
+        'WHERE `c`.`status` = ?',
+        '  AND `c`.`contact_id` NOT IN (',
+        '    SELECT',
+        '      `p`.`contact_id`',
+        '    FROM `crm`.`ContactPhones` AS `p`',
+        '    WHERE `p`.`country_code` = ?',
+        '  )',
+        'LIMIT 100',
+      ].join('\n'),
+    );
+    expect(params).toEqual(['ACTIVE', '+91']);
+  });
+
+  it('compiles correlated EXISTS / NOT EXISTS', () => {
+    const { sql } = compile({
+      from: { table: 'ContactDetails', alias: 'c' },
+      where: where({
+        kind: 'exists',
+        not: true,
+        subquery: phones({
+          where: {
+            kind: 'group',
+            op: 'or',
+            items: [
+              {
+                kind: 'condition',
+                left: colOp('p', 'country_code'),
+                operator: 'eq',
+                right: { kind: 'value', value: '+1' },
+              },
+              { kind: 'condition', left: colOp('p', 'country_code'), operator: 'isNull' },
+            ],
+          },
+          correlate: [{ inner: col('p', 'contact_id'), outer: col('c', 'contact_id') }],
+        }),
+      }),
+    });
+    expect(sql).toContain(
+      [
+        'WHERE NOT EXISTS (',
+        '    SELECT',
+        '      1',
+        '    FROM `crm`.`ContactPhones` AS `p`',
+        '    WHERE (`p`.`country_code` = ?',
+        '      OR `p`.`country_code` IS NULL)',
+        '      AND `p`.`contact_id` = `c`.`contact_id`',
+        '  )',
+      ].join('\n'),
+    );
+  });
+
+  it('keeps subquery scopes apart', () => {
+    const inSub = (sub: object) =>
+      compile({
+        from: { table: 'ContactDetails', alias: 'c' },
+        where: where({
+          kind: 'condition',
+          left: colOp('c', 'contact_id'),
+          operator: 'in',
+          subquery: phones(sub),
+        }),
+      });
+    expect(() => inSub({})).toThrow(/must return exactly one column; it returns 3/);
+    // The subquery cannot silently read the outer row except through `correlate`.
+    expect(() => inSub({ select: [{ kind: 'column', column: col('c', 'contact_id') }] })).toThrow(
+      /not a table in this query/,
+    );
+    expect(() =>
+      inSub({
+        from: { table: 'ContactPhones', alias: 'C' },
+        select: [{ kind: 'column', column: col('C', 'phone_id') }],
+      }),
+    ).toThrow(/already used by the outer query/);
+    expect(() =>
+      inSub({
+        select: [{ kind: 'column', column: col('p', 'contact_id') }],
+        correlate: [{ inner: col('p', 'contact_id'), outer: col('x', 'contact_id') }],
+      }),
+    ).toThrow(/"x" is not a table/);
+    expect(
+      querySpecSchema.safeParse({
+        ...spec(),
+        where: where({
+          kind: 'condition',
+          left: colOp('ContactDetails', 'age'),
+          operator: 'in',
+          values: [1],
+          subquery: phones(),
+        }),
+      }).success,
+    ).toBe(false);
+    expect(
+      querySpecSchema.safeParse({
+        ...spec(),
+        where: where({
+          kind: 'condition',
+          left: colOp('ContactDetails', 'age'),
+          operator: 'eq',
+          right: { kind: 'value', value: 1 },
+          subquery: phones(),
+        }),
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('compileQuery — UNION and WITH', () => {
+  const core = (
+    table: string,
+    alias: string,
+    columns: string[],
+    overrides: object = {},
+  ): SelectCore => ({
+    distinct: false,
+    from: { table, alias },
+    joins: [],
+    select: columns.map((c) => ({ kind: 'column' as const, column: col(alias, c) })),
+    where: null,
+    groupBy: [],
+    having: null,
+    ...overrides,
+  });
+
+  it('combines parts with UNION / UNION ALL and sorts the whole result by output name', () => {
+    const { sql, params } = compile({
+      from: { table: 'ContactEmails', alias: 'e' },
+      select: [
+        { kind: 'column', column: col('e', 'contact_id') },
+        { kind: 'column', column: col('e', 'email_address'), alias: 'contact' },
+      ],
+      where: where({
+        kind: 'condition',
+        left: colOp('e', 'email_id'),
+        operator: 'gt',
+        right: { kind: 'value', value: '1' },
+      }),
+      union: [
+        {
+          all: true,
+          query: core('ContactPhones', 'p', ['contact_id', 'country_code'], {
+            where: where({
+              kind: 'condition',
+              left: colOp('p', 'phone_id'),
+              operator: 'lt',
+              right: { kind: 'value', value: '9' },
+            }),
+          }),
+        },
+        { all: false, query: core('ContactPhones', 'p', ['contact_id', 'phone_id']) },
+      ],
+      orderBy: [{ expr: { kind: 'output', name: 'contact' }, direction: 'asc' }],
+      limit: 10,
+    });
+    expect(sql).toBe(
+      [
+        'SELECT',
+        '  `e`.`contact_id`,',
+        '  `e`.`email_address` AS `contact`',
+        'FROM `crm`.`ContactEmails` AS `e`',
+        'WHERE `e`.`email_id` > ?',
+        'UNION ALL',
+        'SELECT',
+        '  `p`.`contact_id`,',
+        '  `p`.`country_code`',
+        'FROM `crm`.`ContactPhones` AS `p`',
+        'WHERE `p`.`phone_id` < ?',
+        'UNION',
+        'SELECT',
+        '  `p`.`contact_id`,',
+        '  `p`.`phone_id`',
+        'FROM `crm`.`ContactPhones` AS `p`',
+        'ORDER BY `contact` ASC',
+        'LIMIT 10',
+      ].join('\n'),
+    );
+    expect(params).toEqual([1, 9]);
+  });
+
+  it('explains incompatible UNION parts and sort keys', () => {
+    const base = {
+      from: { table: 'ContactEmails', alias: 'e' },
+      select: [{ kind: 'column', column: col('e', 'email_id') }],
+    } as Partial<QuerySpec>;
+    expect(() =>
+      compile({
+        ...base,
+        union: [{ all: true, query: core('ContactPhones', 'p', ['contact_id', 'phone_id']) }],
+      } as Partial<QuerySpec>),
+    ).toThrow(
+      'UNION query 2 returns 2 columns but the first query returns 1. Every part of a UNION must return the same number of columns.',
+    );
+    // `*` counts every column of the part's tables.
+    expect(() =>
+      compile({
+        ...base,
+        union: [{ all: true, query: core('ContactPhones', 'p', []) }],
+      } as Partial<QuerySpec>),
+    ).toThrow(/returns 3 columns/);
+    const union = [{ all: true, query: core('ContactPhones', 'p', ['phone_id']) }];
+    expect(() =>
+      compile({
+        ...base,
+        union,
+        orderBy: [{ expr: colOp('e', 'email_id'), direction: 'asc' }],
+      } as Partial<QuerySpec>),
+    ).toThrow(/only be sorted by its output columns/);
+    expect(() =>
+      compile({
+        ...base,
+        union,
+        orderBy: [{ expr: { kind: 'output', name: 'nope' }, direction: 'asc' }],
+      } as Partial<QuerySpec>),
+    ).toThrow(/"nope" is not an output column/);
+  });
+
+  it('compiles WITH queries usable as tables, in text order of parameters', () => {
+    const { sql, params } = compile({
+      with: [
+        {
+          name: 'active',
+          query: core('ContactDetails', 'c', ['contact_id', 'first_name'], {
+            where: where({
+              kind: 'condition',
+              left: colOp('c', 'status'),
+              operator: 'eq',
+              right: { kind: 'value', value: 'ACTIVE' },
+            }),
+          }),
+        },
+        {
+          name: 'phone_counts',
+          query: core('ContactPhones', 'p', ['contact_id'], {
+            select: [
+              { kind: 'column', column: col('p', 'contact_id') },
+              {
+                kind: 'aggregate',
+                aggregate: { fn: 'COUNT', column: null, distinct: false },
+                alias: 'phones',
+              },
+            ],
+            groupBy: [col('p', 'contact_id')],
+          }),
+        },
+      ],
+      from: { table: 'active', alias: 'a' },
+      joins: [
+        {
+          type: 'left',
+          table: 'phone_counts',
+          alias: 'phone_counts',
+          on: [
+            {
+              left: col('a', 'contact_id'),
+              operator: 'eq',
+              right: col('phone_counts', 'contact_id'),
+            },
+          ],
+        },
+      ],
+      select: [
+        { kind: 'column', column: col('a', 'first_name') },
+        { kind: 'column', column: col('phone_counts', 'phones') },
+      ],
+      where: where({
+        kind: 'condition',
+        left: colOp('phone_counts', 'phones'),
+        operator: 'gte',
+        right: { kind: 'value', value: '2' },
+      }),
+    });
+    expect(sql).toBe(
+      [
+        'WITH `active` AS (',
+        '  SELECT',
+        '    `c`.`contact_id`,',
+        '    `c`.`first_name`',
+        '  FROM `crm`.`ContactDetails` AS `c`',
+        '  WHERE `c`.`status` = ?',
+        '),',
+        '`phone_counts` AS (',
+        '  SELECT',
+        '    `p`.`contact_id`,',
+        '    COUNT(*) AS `phones`',
+        '  FROM `crm`.`ContactPhones` AS `p`',
+        '  GROUP BY `p`.`contact_id`',
+        ')',
+        'SELECT',
+        '  `a`.`first_name`,',
+        '  `phone_counts`.`phones`',
+        'FROM `active` AS `a`',
+        '  LEFT JOIN `phone_counts` ON `a`.`contact_id` = `phone_counts`.`contact_id`',
+        // COUNT(*) is numeric, so the value is bound as a number.
+        'WHERE `phone_counts`.`phones` >= ?',
+        'LIMIT 100',
+      ].join('\n'),
+    );
+    expect(params).toEqual(['ACTIVE', 2]);
+  });
+
+  it('validates WITH names, columns and server support', () => {
+    const cte = (name: string, query = core('ContactDetails', 'c', ['contact_id'])) =>
+      ({ with: [{ name, query }], from: { table: name, alias: 'x' } }) as Partial<QuerySpec>;
+    expect(() =>
+      compile({ ...cte('recent'), select: [{ kind: 'column', column: col('x', 'first_name') }] }),
+    ).toThrow('Column "first_name" does not exist in recent');
+    expect(() => compile(cte('contactdetails'))).toThrow(
+      /A table named "contactdetails" already exists/,
+    );
+    expect(() =>
+      compile(
+        cte(
+          'n',
+          core('ContactDetails', 'c', [], {
+            select: [
+              { kind: 'aggregate', aggregate: { fn: 'COUNT', column: null, distinct: false } },
+            ],
+          }),
+        ),
+      ),
+    ).toThrow(/Name every aggregate in the WITH query "n"/);
+    expect(() =>
+      compile(
+        cte(
+          'dupes',
+          core('ContactDetails', 'c', [], {
+            joins: [{ type: 'cross', table: 'ContactPhones', alias: 'p', on: [] }],
+          }),
+        ),
+      ),
+    ).toThrow(/two columns named "contact_id"/);
+    expect(() => compileQuery(spec(cte('recent')), schema, { serverVersion: '5.7.40' })).toThrow(
+      /WITH queries \(CTEs\) need MySQL 8.0 or later/,
+    );
+    expect(
+      querySpecSchema.safeParse({
+        ...spec(),
+        with: [{ name: 'bad name', query: core('ContactDetails', 'c', []) }],
+      }).success,
+    ).toBe(false);
   });
 });

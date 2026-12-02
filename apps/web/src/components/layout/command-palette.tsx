@@ -9,6 +9,7 @@ import {
   Settings,
   Sun,
   Unplug,
+  ZoomIn,
 } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { SETTINGS_PATH, workspacePath } from '@/app/paths';
@@ -23,16 +24,19 @@ import {
 } from '@/components/ui/command';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Kbd } from '@/components/ui/kbd';
+import { ThemeSwatch } from '@/components/ui/theme-swatch';
+import { THEMES } from '@/lib/themes';
 import { healthMonitor } from '@/lib/health-monitor';
 import { altKeyLabel, modKeyLabel } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
-import { useUiStore } from '@/stores/ui-store';
+import { UI_SCALES, useUiStore } from '@/stores/ui-store';
 
 /** Global command palette (Mod+K): navigation and application commands. */
 export function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setTheme = useUiStore((s) => s.setTheme);
+  const setUiScale = useUiStore((s) => s.setUiScale);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const navigate = useNavigate();
   const profiles = useConnectionStore((s) => s.profiles);
@@ -108,15 +112,34 @@ export function CommandPalette() {
               )}
             </CommandGroup>
             <CommandGroup heading="Appearance">
-              <CommandItem value="Theme: Dark" onSelect={run(() => setTheme('dark'))}>
+              <CommandItem value="Theme Dark" onSelect={run(() => setTheme('dark'))}>
                 <Moon /> Theme: Dark
               </CommandItem>
-              <CommandItem value="Theme: Light" onSelect={run(() => setTheme('light'))}>
+              <CommandItem value="Theme Light" onSelect={run(() => setTheme('light'))}>
                 <Sun /> Theme: Light
               </CommandItem>
-              <CommandItem value="Theme: System" onSelect={run(() => setTheme('system'))}>
+              <CommandItem value="Theme System" onSelect={run(() => setTheme('system'))}>
                 <Monitor /> Theme: Match system
               </CommandItem>
+              {THEMES.filter((t) => t.group === 'marvel').map((t) => (
+                <CommandItem
+                  key={t.id}
+                  value={`Marvel theme ${t.label}`}
+                  keywords={['marvel']}
+                  onSelect={run(() => setTheme(t.id))}
+                >
+                  <ThemeSwatch colors={t.swatch} /> Theme: {t.label}
+                </CommandItem>
+              ))}
+              {UI_SCALES.map((scale) => (
+                <CommandItem
+                  key={scale}
+                  value={`Interface scale ${Math.round(scale * 100)}% zoom`}
+                  onSelect={run(() => setUiScale(scale))}
+                >
+                  <ZoomIn /> Interface scale: {Math.round(scale * 100)}%
+                </CommandItem>
+              ))}
             </CommandGroup>
             <CommandGroup heading="Application">
               <CommandItem value="Toggle sidebar" onSelect={run(toggleSidebar)}>

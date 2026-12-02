@@ -10,6 +10,7 @@ import { formatCount } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useErdStore } from '@/stores/erd-store';
 import { useQueryStore } from '@/stores/query-store';
+import { useSqlStore } from '@/stores/sql-store';
 import { joinOrder, type ErdGraph, type ErdRelationship } from './graph';
 
 const CARDINALITY_TEXT: Record<ErdRelationship['cardinality'], string> = {
@@ -41,6 +42,7 @@ export function DetailsPanel({ schema, graph, onSelect }: DetailsPanelProps) {
     query.update((builder) =>
       additions.reduce((state, name) => addTable(state, schema, name), builder),
     );
+    useSqlStore.getState().setMode('visual');
     void navigate(workspacePath('query'));
   };
 

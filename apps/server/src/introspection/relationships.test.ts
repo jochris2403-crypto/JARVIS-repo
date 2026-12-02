@@ -12,10 +12,13 @@ function table(partial: Partial<TableInfo> & { name: string }): TableInfo {
     collation: null,
     comment: '',
     createdAt: null,
+    updatedAt: null,
+    autoIncrement: null,
     columns: [],
     primaryKey: [],
     indexes: [],
     foreignKeys: [],
+    checks: [],
     ...partial,
   };
 }

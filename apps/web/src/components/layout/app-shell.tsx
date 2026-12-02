@@ -5,6 +5,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { useGlobalShortcuts } from '@/hooks/use-global-shortcuts';
 import { useHealthMonitor } from '@/hooks/use-health-monitor';
 import { ConnectionDialog } from '@/features/connections/connection-dialog';
+import { QueryLibraryHost } from '@/features/history/library-host';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useSystemStore } from '@/stores/system-store';
 import { useUiStore } from '@/stores/ui-store';
@@ -63,6 +64,7 @@ export function AppShell() {
       </div>
       <CommandPalette />
       <ConnectionDialog />
+      <QueryLibraryHost />
       <Toaster />
     </TooltipProvider>
   );

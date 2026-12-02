@@ -21,6 +21,8 @@ interface ErdState {
   activeEdges: Highlight['edges'];
   /** Per-table expand (true) / collapse (false) overrides of the detail level. */
   expanded: Record<string, boolean>;
+  /** Tables to select and zoom to when the designer next opens (e.g. from the explorer). */
+  pendingFocus: string[] | null;
 
   setDetail: (detail: DetailLevel) => void;
   setShowInferred: (value: boolean) => void;
@@ -34,13 +36,16 @@ interface ErdState {
   clearLayout: (key: string) => void;
   /** Clears selection and per-table overrides, e.g. when the database changes. */
   resetSession: () => void;
+  requestFocus: (tables: string[]) => void;
+  /** Returns and clears the pending focus. */
+  takePendingFocus: () => string[] | null;
 }
 
 const MAX_SAVED_LAYOUTS = 20;
 
 export const useErdStore = create<ErdState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       detail: null,
       showInferred: false,
       mergeJunctions: false,
@@ -51,6 +56,7 @@ export const useErdStore = create<ErdState>()(
       roles: {},
       activeEdges: {},
       expanded: {},
+      pendingFocus: null,
 
       setDetail: (detail) => set({ detail, expanded: {} }),
       setShowInferred: (showInferred) => set({ showInferred }),
@@ -79,6 +85,12 @@ export const useErdStore = create<ErdState>()(
         }),
       resetSession: () =>
         set({ focus: false, selected: [], roles: {}, activeEdges: {}, expanded: {} }),
+      requestFocus: (tables) => set({ pendingFocus: tables }),
+      takePendingFocus: () => {
+        const pending = get().pendingFocus;
+        if (pending) set({ pendingFocus: null });
+        return pending;
+      },
     }),
     {
       name: 'jarvis.erd',

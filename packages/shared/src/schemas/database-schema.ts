@@ -59,6 +59,16 @@ export const foreignKeySchema = z.object({
 });
 export type ForeignKeyInfo = z.infer<typeof foreignKeySchema>;
 
+/** A CHECK constraint (MySQL 8.0.16+; empty on servers that do not report them). */
+export const checkConstraintSchema = z.object({
+  name: z.string(),
+  /** The condition as MySQL stores it, e.g. `(\`quantity\` > 0)`. */
+  clause: z.string(),
+  /** False for constraints declared `NOT ENFORCED`. */
+  enforced: z.boolean(),
+});
+export type CheckConstraintInfo = z.infer<typeof checkConstraintSchema>;
+
 export const tableSchema = z.object({
   name: z.string(),
   type: z.enum(['table', 'view']),
@@ -70,10 +80,15 @@ export const tableSchema = z.object({
   collation: z.string().nullable(),
   comment: z.string(),
   createdAt: z.string().nullable(),
+  /** Last data change as MySQL reports it; often null for InnoDB. */
+  updatedAt: z.string().nullable(),
+  /** The next AUTO_INCREMENT value, when the table has one. */
+  autoIncrement: z.number().nullable(),
   columns: z.array(columnSchema),
   primaryKey: z.array(z.string()),
   indexes: z.array(indexSchema),
   foreignKeys: z.array(foreignKeySchema),
+  checks: z.array(checkConstraintSchema),
 });
 export type TableInfo = z.infer<typeof tableSchema>;
 
@@ -99,9 +114,30 @@ export const relationshipSchema = z.object({
 });
 export type Relationship = z.infer<typeof relationshipSchema>;
 
+export const routineParameterSchema = z.object({
+  name: z.string(),
+  /** Procedures only; function parameters are always IN. */
+  mode: z.enum(['IN', 'OUT', 'INOUT']),
+  /** Full type, e.g. `varchar(80)`. */
+  dataType: z.string(),
+});
+export type RoutineParameter = z.infer<typeof routineParameterSchema>;
+
 export const routineSchema = z.object({
   name: z.string(),
   type: z.enum(['procedure', 'function']),
+  parameters: z.array(routineParameterSchema),
+  /** Return type of a function; null for procedures. */
+  returns: z.string().nullable(),
+  deterministic: z.boolean(),
+  /** `CONTAINS SQL`, `NO SQL`, `READS SQL DATA` or `MODIFIES SQL DATA`. */
+  dataAccess: z.string(),
+  /** `DEFINER` or `INVOKER`. */
+  securityType: z.string(),
+  definer: z.string(),
+  comment: z.string(),
+  createdAt: z.string().nullable(),
+  modifiedAt: z.string().nullable(),
 });
 export type RoutineInfo = z.infer<typeof routineSchema>;
 
@@ -110,6 +146,10 @@ export const triggerSchema = z.object({
   table: z.string(),
   timing: z.string(),
   event: z.string(),
+  /** Order among triggers with the same table, timing and event. */
+  actionOrder: z.number().nullable(),
+  definer: z.string(),
+  createdAt: z.string().nullable(),
 });
 export type TriggerInfo = z.infer<typeof triggerSchema>;
 
@@ -122,3 +162,27 @@ export const databaseSchemaSchema = z.object({
   loadedAt: z.string(),
 });
 export type DatabaseSchema = z.infer<typeof databaseSchemaSchema>;
+
+/** Kinds of object whose definition (DDL) can be shown. */
+export const SCHEMA_OBJECT_KINDS = ['table', 'view', 'procedure', 'function', 'trigger'] as const;
+export const schemaObjectKindSchema = z.enum(SCHEMA_OBJECT_KINDS);
+export type SchemaObjectKind = z.infer<typeof schemaObjectKindSchema>;
+
+export const objectDdlResponseSchema = z.object({
+  kind: schemaObjectKindSchema,
+  name: z.string(),
+  /**
+   * The `SHOW CREATE` statement, or null when the account lacks the privilege to
+   * see the body (MySQL hides routine and trigger definitions from non-owners).
+   */
+  ddl: z.string().nullable(),
+});
+export type ObjectDdlResponse = z.infer<typeof objectDdlResponseSchema>;
+
+export const rowCountResponseSchema = z.object({
+  table: z.string(),
+  /** Exact `COUNT(*)`; a string when it exceeds JavaScript's safe-integer range. */
+  rows: z.union([z.number(), z.string()]),
+  durationMs: z.number(),
+});
+export type RowCountResponse = z.infer<typeof rowCountResponseSchema>;

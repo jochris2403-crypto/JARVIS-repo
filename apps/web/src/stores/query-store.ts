@@ -1,5 +1,6 @@
-import type { CompiledQuery, QueryResult } from '@jarvis/shared';
+import type { CompiledQuery, QueryResult, QuerySpec } from '@jarvis/shared';
 import { create } from 'zustand';
+import { uuid } from '@/lib/uuid';
 import { ApiClientError } from '@/api/client';
 import * as api from '@/api/query';
 import {
@@ -9,7 +10,15 @@ import {
   type BuilderIssue,
   type BuilderState,
 } from '@/features/query/model';
+import {
+  changeCount,
+  DEFAULT_LIVE_INTERVAL_MS,
+  diffResults,
+  keyColumns,
+  type ResultChanges,
+} from '@/features/query/live';
 import { errorCode, errorMessage } from '@/lib/errors';
+import { notify } from '@/lib/notify';
 import { useConnectionStore } from './connection-store';
 
 const COMPILE_DEBOUNCE_MS = 200;
@@ -23,6 +32,28 @@ export type RunState =
   | { status: 'cancelled' }
   | { status: 'error'; message: string; code: string | null; mysqlCode: string | null };
 
+/** Live mode: the last run query is re-run on an interval and changes are highlighted. */
+export interface LiveState {
+  enabled: boolean;
+  intervalMs: number;
+  /** A poll is in flight. */
+  polling: boolean;
+  lastPolledAt: number | null;
+  /** Changes found by the most recent poll that found any. */
+  changes: ResultChanges | null;
+  /** When those changes arrived (restarts the highlight). */
+  changedAt: number | null;
+}
+
+const LIVE_OFF: LiveState = {
+  enabled: false,
+  intervalMs: DEFAULT_LIVE_INTERVAL_MS,
+  polling: false,
+  lastPolledAt: null,
+  changes: null,
+  changedAt: null,
+};
+
 interface QueryState {
   /** `connectionId:database` the current draft belongs to. */
   contextKey: string | null;
@@ -33,6 +64,16 @@ interface QueryState {
   compileStatus: CompileStatus;
   compileError: string | null;
   run: RunState;
+  /** The spec that produced the result on screen (what Live re-runs). */
+  lastSpec: QuerySpec | null;
+  live: LiveState;
+
+  setLive: (enabled: boolean) => void;
+  setLiveInterval: (ms: number) => void;
+  /** One Live cycle: re-runs `lastSpec` quietly and diffs the result. */
+  poll: () => Promise<void>;
+  /** Aborts a poll in flight (leaving the workspace, hiding the tab). */
+  stopPolling: () => void;
 
   /** Starts a fresh draft when the active connection or database changes. */
   ensureContext: (key: string) => void;
@@ -47,6 +88,7 @@ interface QueryState {
 }
 
 let compileTimer: ReturnType<typeof setTimeout> | undefined;
+let liveAbort: AbortController | undefined;
 let compileAbort: AbortController | undefined;
 
 function session() {
@@ -98,6 +140,7 @@ export const useQueryStore = create<QueryState>()((set, get) => {
   const reset = (contextKey: string | null) => {
     clearTimeout(compileTimer);
     compileAbort?.abort();
+    liveAbort?.abort();
     set({
       contextKey,
       builder: emptyState(),
@@ -106,6 +149,8 @@ export const useQueryStore = create<QueryState>()((set, get) => {
       compileStatus: 'idle',
       compileError: null,
       run: { status: 'idle' },
+      lastSpec: null,
+      live: { ...LIVE_OFF, intervalMs: get().live.intervalMs },
     });
   };
 
@@ -117,6 +162,67 @@ export const useQueryStore = create<QueryState>()((set, get) => {
     compileStatus: 'idle',
     compileError: null,
     run: { status: 'idle' },
+    lastSpec: null,
+    live: LIVE_OFF,
+
+    setLive: (enabled) => {
+      if (!enabled) liveAbort?.abort();
+      set((s) => ({
+        live: { ...s.live, enabled, polling: false, changes: null, changedAt: null },
+      }));
+    },
+    setLiveInterval: (intervalMs) => set((s) => ({ live: { ...s.live, intervalMs } })),
+    stopPolling: () => {
+      liveAbort?.abort();
+      set((s) => ({ live: { ...s.live, polling: false } }));
+    },
+
+    poll: async () => {
+      const current = session();
+      const { live, run, lastSpec } = get();
+      if (!current || !live.enabled || !lastSpec || run.status !== 'success' || live.polling)
+        return;
+      const controller = new AbortController();
+      liveAbort = controller;
+      set((s) => ({ live: { ...s.live, polling: true } }));
+      try {
+        const result = await api.executeQuery(
+          current.activeId,
+          current.activeDatabase,
+          lastSpec,
+          uuid(),
+          controller.signal,
+        );
+        const now = get();
+        // Stopped, or a manual run replaced the result meanwhile.
+        if (
+          controller.signal.aborted ||
+          now.lastSpec !== lastSpec ||
+          now.run.status !== 'success'
+        ) {
+          return;
+        }
+        const changes = diffResults(
+          now.run.result,
+          result,
+          keyColumns(result, lastSpec, current.schema),
+        );
+        const changed = changeCount(changes) > 0;
+        set((s) => ({
+          run: { status: 'success', result },
+          live: {
+            ...s.live,
+            polling: false,
+            lastPolledAt: Date.now(),
+            ...(changed ? { changes, changedAt: Date.now() } : {}),
+          },
+        }));
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        set((s) => ({ live: { ...s.live, enabled: false, polling: false } }));
+        notify('error', 'Live updates stopped', { description: errorMessage(error) });
+      }
+    },
 
     ensureContext: (key) => {
       if (get().contextKey !== key) reset(key);
@@ -134,8 +240,14 @@ export const useQueryStore = create<QueryState>()((set, get) => {
       if (!current || run.status === 'running' || builder.tables.length === 0) return;
       if (validate(builder, current.schema).length > 0) return;
 
-      const executionId = crypto.randomUUID();
-      set({ run: { status: 'running', executionId, startedAt: Date.now(), cancelling: false } });
+      const executionId = uuid();
+      const spec = toSpec(builder);
+      // A manual run supersedes a Live poll in flight.
+      liveAbort?.abort();
+      set((s) => ({
+        run: { status: 'running', executionId, startedAt: Date.now(), cancelling: false },
+        live: { ...s.live, polling: false, changes: null, changedAt: null },
+      }));
       const isCurrent = () => {
         const now = get().run;
         return now.status === 'running' && now.executionId === executionId;
@@ -144,13 +256,21 @@ export const useQueryStore = create<QueryState>()((set, get) => {
         const result = await api.executeQuery(
           current.activeId,
           current.activeDatabase,
-          toSpec(builder),
+          spec,
           executionId,
         );
-        if (isCurrent()) set({ run: { status: 'success', result } });
+        if (isCurrent()) {
+          set((s) => ({
+            run: { status: 'success', result },
+            lastSpec: spec,
+            live: { ...s.live, lastPolledAt: s.live.enabled ? Date.now() : null },
+          }));
+        }
       } catch (error) {
         if (!isCurrent()) return;
         const code = errorCode(error);
+        // Without a result there is nothing to keep live.
+        set((s) => ({ live: { ...s.live, enabled: false } }));
         if (code === 'QUERY_CANCELLED') {
           set({ run: { status: 'cancelled' } });
           return;

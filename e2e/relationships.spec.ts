@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { connectToDemoDatabase, mysqlConfigured } from './helpers';
+import { chooseOption, connectToDemoDatabase, mysqlConfigured } from './helpers';
 
 test.skip(!mysqlConfigured, 'Dev MySQL is not set up. Run: npm run db:init');
 
@@ -68,16 +68,16 @@ test.describe('relationship designer', () => {
     // Direct: OrderItems is a grandchild, so it is not highlighted yet.
     await expect(node(page, 'OrderItems')).toHaveAttribute('data-dimmed', 'true');
 
-    await page.getByLabel('Highlight').selectOption('children');
+    await chooseOption(page.getByLabel('Highlight'), 'children');
     await expect(node(page, 'OrderItems')).toHaveAttribute('data-role', 'child');
     await expect(node(page, 'Tags')).toHaveAttribute('data-dimmed', 'true');
 
-    await page.getByLabel('Highlight').selectOption('connected');
+    await chooseOption(page.getByLabel('Highlight'), 'connected');
     await expect(node(page, 'Tags')).toHaveAttribute('data-role', 'connected');
     await expect(node(page, 'AuditLog')).toHaveAttribute('data-dimmed', 'true');
 
     await node(page, 'OrderItems').click();
-    await page.getByLabel('Highlight').selectOption('parents');
+    await chooseOption(page.getByLabel('Highlight'), 'parents');
     await expect(node(page, 'Orders')).toHaveAttribute('data-role', 'parent');
     await expect(node(page, 'ContactDetails')).toHaveAttribute('data-role', 'parent');
     await expect(node(page, 'ContactPhones')).toHaveAttribute('data-dimmed', 'true');
@@ -221,7 +221,7 @@ test.describe('relationship designer', () => {
     await page.getByRole('button', { name: 'Hide unrelated' }).click();
     await expect(page.locator('[data-table]')).toHaveCount(3);
     await unchanged();
-    await page.getByLabel('Highlight').selectOption('connected');
+    await chooseOption(page.getByLabel('Highlight'), 'connected');
     await unchanged();
     await page.getByRole('button', { name: 'Show all' }).click();
     await unchanged();

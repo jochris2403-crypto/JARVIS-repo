@@ -11,7 +11,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
-import { useQueryStore } from '@/stores/query-store';
 import {
   addJoinCondition,
   addTable,
@@ -19,6 +18,7 @@ import {
   decodeOperand,
   encodeOperand,
   findTable,
+  isCteTable,
   removeJoinCondition,
   removeTable,
   setJoinType,
@@ -29,6 +29,7 @@ import {
   type TableNode,
 } from './model';
 import { Hint, OperandSelect, RemoveButton, Section } from './parts';
+import { useBuilderScope } from './scope';
 
 const JOIN_LABEL: Record<JoinType, string> = {
   inner: 'INNER JOIN',
@@ -49,9 +50,10 @@ function relatedTables(state: BuilderState, schema: DatabaseSchema): string[] {
 }
 
 export function TablesSection({ schema, hasIssue }: { schema: DatabaseSchema; hasIssue: boolean }) {
-  const state = useQueryStore((s) => s.builder);
-  const update = useQueryStore((s) => s.update);
+  const { state, update, outerTables } = useBuilderScope();
   const related = relatedTables(state, schema);
+  const reservedAliases = outerTables.flat().map((t) => t.alias);
+  const add = (name: string) => update((b) => addTable(b, schema, name, reservedAliases));
 
   return (
     <Section
@@ -76,7 +78,7 @@ export function TablesSection({ schema, hasIssue }: { schema: DatabaseSchema; ha
         <Select
           aria-label="Add table"
           value=""
-          onChange={(e) => e.target.value && update((b) => addTable(b, schema, e.target.value))}
+          onChange={(e) => e.target.value && add(e.target.value)}
           className="w-52"
         >
           <option value="">
@@ -85,7 +87,7 @@ export function TablesSection({ schema, hasIssue }: { schema: DatabaseSchema; ha
           {schema.tables.map((t) => (
             <option key={t.name} value={t.name}>
               {t.name}
-              {t.type === 'view' ? ' (view)' : ''}
+              {isCteTable(t) ? ' (WITH query)' : t.type === 'view' ? ' (view)' : ''}
             </option>
           ))}
         </Select>
@@ -96,7 +98,7 @@ export function TablesSection({ schema, hasIssue }: { schema: DatabaseSchema; ha
               <Button
                 key={name}
                 size="xs"
-                onClick={() => update((b) => addTable(b, schema, name))}
+                onClick={() => add(name)}
                 aria-label={`Add related table ${name}`}
               >
                 <Plus /> <span className="font-mono">{name}</span>
@@ -148,8 +150,7 @@ function TableCard({
   index: number;
   schema: DatabaseSchema;
 }) {
-  const state = useQueryStore((s) => s.builder);
-  const update = useQueryStore((s) => s.update);
+  const { state, update } = useBuilderScope();
   const earlier = state.tables.slice(0, index);
   const columns = findTable(schema, table.table)?.columns ?? [];
   const suggestions = table.join ? suggestJoins(earlier, schema, table.table) : [];

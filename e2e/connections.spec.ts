@@ -15,12 +15,16 @@ async function fill(
   name: string,
   overrides: { password?: string; database?: string } = {},
 ) {
-  await page.getByLabel('Connection name').fill(name);
-  await page.getByLabel('Host').fill(mysql.host!);
-  await page.getByLabel('Port').fill(mysql.port);
-  await page.getByLabel('Username').fill(mysql.user!);
-  await page.getByLabel('Password').fill(overrides.password ?? mysql.password);
-  if (overrides.database) await page.getByLabel('Default database').fill(overrides.database);
+  await page.getByRole('dialog').getByLabel('Connection name').fill(name);
+  await page.getByRole('dialog').getByLabel('Host').fill(mysql.host!);
+  await page.getByRole('dialog').getByLabel('Port').fill(mysql.port);
+  await page.getByRole('dialog').getByLabel('Username').fill(mysql.user!);
+  await page
+    .getByRole('dialog')
+    .getByLabel('Password')
+    .fill(overrides.password ?? mysql.password);
+  if (overrides.database)
+    await page.getByRole('dialog').getByLabel('Default database').fill(overrides.database);
 }
 
 test.describe('database connectivity', () => {
@@ -54,9 +58,7 @@ test.describe('database connectivity', () => {
     ).toBeVisible();
 
     const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
-    await expect(
-      sidebar.getByRole('list', { name: 'Tables' }).getByText('ContactDetails'),
-    ).toBeVisible();
+    await expect(sidebar.getByRole('treeitem', { name: /^ContactDetails/ })).toBeVisible();
     const row = page.getByRole('row', { name: /OrderItems/ });
     await expect(row).toContainText('item_id');
 
@@ -75,14 +77,14 @@ test.describe('database connectivity', () => {
 
     // Switch database, then disconnect.
     await page.getByRole('button', { name: `Active database: ${mysql.database}` }).click();
-    await page.getByRole('menuitemradio', { name: 'information_schema' }).click();
+    await page.getByRole('option', { name: 'information_schema' }).click();
     await expect(
       page.getByRole('button', { name: 'Active database: information_schema' }),
     ).toBeVisible();
     await expect(page.getByLabel('Schema totals')).toBeVisible();
 
     await page.getByRole('button', { name: `Active connection: ${name}` }).click();
-    await page.getByRole('menuitem', { name: `Disconnect from ${name}` }).click();
+    await page.getByRole('button', { name: `Disconnect from ${name}` }).click();
     await expect(page.getByRole('heading', { name: 'No active MySQL connection' })).toBeVisible();
   });
 
@@ -92,7 +94,7 @@ test.describe('database connectivity', () => {
     await form.getByRole('button', { name: 'Test connection' }).click();
     await expect(form.getByText('Access denied. Check the username and password.')).toBeVisible();
 
-    await page.getByLabel('Port').fill('1');
+    await page.getByRole('dialog').getByLabel('Port').fill('1');
     await form.getByRole('button', { name: 'Test connection' }).click();
     await expect(form.getByText(/Connection refused at .*:1\./)).toBeVisible();
   });
@@ -109,7 +111,7 @@ test.describe('database connectivity', () => {
     await sidebar.getByRole('button', { name: `Actions for ${name}` }).click();
     await page.getByRole('menuitem', { name: 'Edit…' }).click();
     const edit = page.getByRole('form', { name: 'Edit connection' });
-    await expect(page.getByLabel('Password')).toHaveValue('');
+    await expect(page.getByRole('dialog').getByLabel('Password')).toHaveValue('');
     await page.getByRole('switch', { name: 'Read-only' }).click();
     // The stored password still works even though it was not re-entered.
     await edit.getByRole('button', { name: 'Test connection' }).click();

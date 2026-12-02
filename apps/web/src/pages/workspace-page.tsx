@@ -1,26 +1,25 @@
 import { getWorkspace, type WorkspaceId } from '@jarvis/shared';
-import { CircleAlert, Database, Hammer, Lock, Plus, RefreshCw, Unplug } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { CircleAlert, Database, Lock, Plus, RefreshCw, Unplug } from 'lucide-react';
+import { Suspense, useEffect, type ReactNode } from 'react';
+import { WorkspaceErrorBoundary } from '@/components/layout/workspace-error-boundary';
+import {
+  DataExplorer,
+  ManageWorkspace,
+  preloadWorkspace,
+  QueryBuilder,
+  RelationshipDesigner,
+  SchemaExplorer,
+  SchemaSummary,
+  StructureWorkspace,
+} from '@/app/lazy-workspaces';
 import { WORKSPACE_ICONS } from '@/app/workspace-icons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Spinner } from '@/components/ui/spinner';
 import { DatabaseSwitcher } from '@/features/connections/connection-switcher';
-import { SchemaSummary } from '@/features/overview/schema-summary';
-import { RelationshipDesigner } from '@/features/erd/relationship-designer';
-import { QueryBuilder } from '@/features/query/query-builder';
 import { SystemStatusPanel } from '@/features/system/system-status-panel';
-import { formatCount } from '@/lib/utils';
 import { selectActiveProfile, useConnectionStore } from '@/stores/connection-store';
-
-/** Roadmap phase (PROMPT.md §16) in which each not-yet-built workspace lands. */
-const PLANNED_PHASE: Partial<Record<WorkspaceId, number>> = {
-  schema: 3,
-  data: 6,
-  structure: 8,
-  manage: 8,
-};
 
 /**
  * A workspace's frame: header plus content. Workspaces operate on a live
@@ -28,15 +27,39 @@ const PLANNED_PHASE: Partial<Record<WorkspaceId, number>> = {
  * then renders the workspace's own content.
  */
 export function WorkspacePage({ id }: { id: WorkspaceId }) {
+  // Fetch the workspace's code while the connection and schema are still loading.
+  useEffect(() => preloadWorkspace(id), [id]);
+  return (
+    <WorkspaceErrorBoundary key={id}>
+      <Suspense
+        fallback={
+          <div className="flex h-full items-center justify-center">
+            <Loading label="Loading workspace…" />
+          </div>
+        }
+      >
+        <WorkspaceFrame id={id} />
+      </Suspense>
+    </WorkspaceErrorBoundary>
+  );
+}
+
+function WorkspaceFrame({ id }: { id: WorkspaceId }) {
   const workspace = getWorkspace(id);
   const Icon = WORKSPACE_ICONS[id];
   const active = useConnectionStore(selectActiveProfile);
   const activeDatabase = useConnectionStore((s) => s.activeDatabase);
   const schema = useConnectionStore((s) => s.schema);
+  const databasesStatus = useConnectionStore((s) => s.databasesStatus);
 
   // These workspaces are full-bleed and bring their own header.
   if (id === 'query' && active && schema) return <QueryBuilder schema={schema} />;
   if (id === 'relationships' && active && schema) return <RelationshipDesigner schema={schema} />;
+  if (id === 'schema' && active && schema) return <SchemaExplorer schema={schema} />;
+  if (id === 'data' && active && schema) return <DataExplorer schema={schema} />;
+  if (id === 'structure' && active && schema) return <StructureWorkspace schema={schema} />;
+  // Needs only the database list: databases can be created before one is chosen.
+  if (id === 'manage' && active && databasesStatus === 'ready') return <ManageWorkspace />;
 
   return (
     <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-5 px-6 py-6">
@@ -71,7 +94,7 @@ export function WorkspacePage({ id }: { id: WorkspaceId }) {
       </header>
 
       {id === 'overview' && !active && <SystemStatusPanel />}
-      <WorkspaceContent id={id} label={workspace.label} />
+      <WorkspaceContent label={workspace.label} />
     </div>
   );
 }
@@ -84,7 +107,7 @@ function Frame({ children }: { children: ReactNode }) {
   );
 }
 
-function WorkspaceContent({ id, label }: { id: WorkspaceId; label: string }) {
+function WorkspaceContent({ label }: { label: string }) {
   const hasActive = useConnectionStore((s) => s.activeId !== null);
   const hasProfiles = useConnectionStore((s) => s.profiles.length > 0);
   const activeDatabase = useConnectionStore((s) => s.activeDatabase);
@@ -176,25 +199,8 @@ function WorkspaceContent({ id, label }: { id: WorkspaceId; label: string }) {
     );
   }
 
-  if (id === 'overview') return <SchemaSummary schema={schema} />;
-
-  const phase = PLANNED_PHASE[id];
-  return (
-    <Frame>
-      <EmptyState
-        icon={Hammer}
-        title={`${label} is not built yet`}
-        description={
-          <>
-            JARVIS is connected and has read{' '}
-            <span className="text-fg">{formatCount(schema.tables.length)} tables and views</span>{' '}
-            from <span className="font-mono text-fg">{schema.database}</span>. This workspace
-            arrives in Phase {phase} of the roadmap; the Overview shows what is available today.
-          </>
-        }
-      />
-    </Frame>
-  );
+  // Every other workspace returned earlier, once its connection and schema were ready.
+  return <SchemaSummary schema={schema} />;
 }
 
 function Loading({ label }: { label: string }) {

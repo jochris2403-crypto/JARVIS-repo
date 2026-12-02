@@ -1,15 +1,8 @@
 import { ChevronDown, Database, Lock, Plus, RefreshCw, Unplug } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { ComboboxList, type ComboboxItem } from '@/components/ui/combobox-list';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
 import { StatusDot } from '@/components/ui/status-dot';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -27,10 +20,42 @@ export function ConnectionSwitcher() {
   const activate = useConnectionStore((s) => s.activate);
   const disconnect = useConnectionStore((s) => s.disconnect);
   const openDialog = useConnectionStore((s) => s.openDialog);
+  const [open, setOpen] = useState(false);
+
+  const items = useMemo<ComboboxItem[]>(
+    () =>
+      profiles.map((profile) => ({
+        value: profile.id,
+        label: profile.name,
+        keywords: `${profile.host}:${profile.port}`,
+        group: 'Connections',
+        className: 'pr-2',
+        render: (
+          <>
+            <StatusDot tone={profile.connected ? 'online' : 'idle'} />
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">{profile.name}</span>
+              <span className="truncate font-mono text-2xs font-normal text-fg-subtle">
+                {profile.host}:{profile.port}
+              </span>
+            </span>
+            {profile.id === active?.id && (
+              <span className="ml-auto pr-5 text-2xs text-accent">Active</span>
+            )}
+          </>
+        ),
+      })),
+    [profiles, active?.id],
+  );
+
+  const act = (fn: () => void) => () => {
+    setOpen(false);
+    fn();
+  };
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
         className={triggerClass}
         aria-label={active ? `Active connection: ${active.name}` : 'No connection'}
       >
@@ -42,45 +67,46 @@ export function ConnectionSwitcher() {
           <Lock aria-label="Read-only" className="size-3 shrink-0 text-warning" />
         )}
         <ChevronDown className="size-3 shrink-0 text-fg-subtle" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
+      </PopoverTrigger>
+      <PopoverContent align="start" sideOffset={6} className="w-72 overflow-hidden">
         {profiles.length > 0 && (
-          <>
-            <DropdownMenuLabel>Connections</DropdownMenuLabel>
-            {profiles.map((profile) => (
-              <DropdownMenuItem
-                key={profile.id}
-                disabled={profile.id === active?.id}
-                onSelect={() =>
-                  void (profile.connected ? activate(profile.id) : connect(profile.id))
-                }
-                className="h-auto py-1.5 data-[disabled]:opacity-100"
-              >
-                <StatusDot tone={profile.connected ? 'online' : 'idle'} />
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate">{profile.name}</span>
-                  <span className="truncate font-mono text-2xs text-fg-subtle">
-                    {profile.host}:{profile.port}
-                  </span>
-                </span>
-                {profile.id === active?.id && (
-                  <span className="ml-auto text-2xs text-accent">Active</span>
-                )}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-          </>
+          <ComboboxList
+            items={items}
+            value={active?.id}
+            label="Connections"
+            searchPlaceholder="Search connections…"
+            onSelect={(id) => {
+              setOpen(false);
+              const profile = profiles.find((p) => p.id === id);
+              if (!profile || profile.id === active?.id) return;
+              void (profile.connected ? activate(profile.id) : connect(profile.id));
+            }}
+          />
         )}
-        <DropdownMenuItem onSelect={() => openDialog({ mode: 'create' })}>
-          <Plus /> New connection…
-        </DropdownMenuItem>
-        {active && (
-          <DropdownMenuItem onSelect={() => void disconnect(active.id)}>
-            <Unplug /> Disconnect from {active.name}
-          </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        <div className={cn('flex flex-col p-1', profiles.length > 0 && 'border-t border-border')}>
+          <SwitcherAction onClick={act(() => openDialog({ mode: 'create' }))}>
+            <Plus /> New connection…
+          </SwitcherAction>
+          {active && (
+            <SwitcherAction onClick={act(() => void disconnect(active.id))}>
+              <Unplug /> Disconnect from {active.name}
+            </SwitcherAction>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function SwitcherAction({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-fg-muted"
+    >
+      <span className="flex min-w-0 items-center gap-2 truncate">{children}</span>
+    </button>
   );
 }
 
@@ -93,6 +119,19 @@ export function DatabaseSwitcher({ className }: { className?: string }) {
   const schemaLoading = useConnectionStore((s) => s.schemaStatus === 'loading');
   const selectDatabase = useConnectionStore((s) => s.selectDatabase);
   const refreshSchema = useConnectionStore((s) => s.refreshSchema);
+  const [open, setOpen] = useState(false);
+
+  // User databases first, then system ones, each under a heading.
+  const items = useMemo<ComboboxItem[]>(
+    () =>
+      [...databases.filter((d) => !d.system), ...databases.filter((d) => d.system)].map((db) => ({
+        value: db.name,
+        label: db.name,
+        group: db.system ? 'System' : 'Databases',
+        className: cn('font-mono', db.system && 'text-fg-muted'),
+      })),
+    [databases],
+  );
 
   if (!hasActive) {
     return (
@@ -107,14 +146,12 @@ export function DatabaseSwitcher({ className }: { className?: string }) {
     );
   }
 
-  const user = databases.filter((d) => !d.system);
-  const system = databases.filter((d) => d.system);
   const loading = databasesStatus === 'loading';
 
   return (
     <div className={cn('flex items-center gap-0.5', className)}>
-      <DropdownMenu>
-        <DropdownMenuTrigger
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
           className={triggerClass}
           aria-label={activeDatabase ? `Active database: ${activeDatabase}` : 'Select a database'}
           disabled={loading}
@@ -128,8 +165,8 @@ export function DatabaseSwitcher({ className }: { className?: string }) {
             {activeDatabase ?? (loading ? 'Loading…' : 'Select database')}
           </span>
           <ChevronDown className="size-3 shrink-0 text-fg-subtle" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="max-h-96 w-60 overflow-y-auto">
+        </PopoverTrigger>
+        <PopoverContent align="start" sideOffset={6} className="w-64 overflow-hidden">
           {databases.length === 0 ? (
             <p className="px-2 py-3 text-center text-xs text-fg-muted">
               {databasesStatus === 'error'
@@ -137,35 +174,19 @@ export function DatabaseSwitcher({ className }: { className?: string }) {
                 : 'This account cannot see any databases.'}
             </p>
           ) : (
-            <DropdownMenuRadioGroup
-              value={activeDatabase ?? ''}
-              onValueChange={(name) => void selectDatabase(name)}
-            >
-              {user.length > 0 && <DropdownMenuLabel>Databases</DropdownMenuLabel>}
-              {user.map((db) => (
-                <DropdownMenuRadioItem key={db.name} value={db.name} className="font-mono">
-                  {db.name}
-                </DropdownMenuRadioItem>
-              ))}
-              {system.length > 0 && (
-                <>
-                  {user.length > 0 && <DropdownMenuSeparator />}
-                  <DropdownMenuLabel>System</DropdownMenuLabel>
-                  {system.map((db) => (
-                    <DropdownMenuRadioItem
-                      key={db.name}
-                      value={db.name}
-                      className="font-mono text-fg-muted"
-                    >
-                      {db.name}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </>
-              )}
-            </DropdownMenuRadioGroup>
+            <ComboboxList
+              items={items}
+              value={activeDatabase ?? undefined}
+              label="Databases"
+              searchPlaceholder="Search databases…"
+              onSelect={(name) => {
+                setOpen(false);
+                if (name !== activeDatabase) void selectDatabase(name);
+              }}
+            />
           )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </PopoverContent>
+      </Popover>
       <Tooltip content={activeDatabase ? 'Reload schema from the server' : 'Reload database list'}>
         <Button
           variant="ghost"

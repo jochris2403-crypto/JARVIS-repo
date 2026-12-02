@@ -71,6 +71,8 @@ function table(
     collation: null,
     comment: '',
     createdAt: null,
+    updatedAt: null,
+    autoIncrement: null,
     columns,
     primaryKey,
     indexes: primaryKey.length
@@ -85,6 +87,7 @@ function table(
         ]
       : [],
     foreignKeys,
+    checks: [],
     ...extra,
   };
 }
