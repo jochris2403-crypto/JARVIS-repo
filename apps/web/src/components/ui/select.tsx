@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { ComboboxList, type ComboboxItem } from '@/components/ui/combobox-list';
 import { cn } from '@/lib/utils';
+import { floatingMotion, floatingSurface } from './surfaces';
 
 /** Mirrors the bit of a native change event that callers read. */
 export interface SelectChangeEvent {
@@ -137,8 +138,8 @@ export function Select({
             onKeyDown={onTriggerKeyDown}
             data-empty={value === '' || undefined}
             className={cn(
-              'flex h-7 w-full min-w-0 cursor-pointer items-center rounded-md border border-border-strong bg-surface-raised py-0 pr-7 pl-2 text-left text-xs text-fg shadow-raised transition-[border-color,box-shadow]',
-              'focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              'flex h-7 w-full min-w-0 cursor-pointer items-center rounded-md border border-border-strong bg-surface-raised py-0 pr-7 pl-2 text-left text-xs text-fg shadow-[inset_0_1px_0_var(--hairline-top),var(--elev-raised)] transition-[border-color,box-shadow,background-color] duration-150 hover:border-fg-subtle/45 hover:bg-surface-hover',
+              'focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-accent-soft focus-visible:outline-none',
               'disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-danger',
               'data-[empty=true]:text-fg-subtle data-[state=open]:border-accent',
             )}
@@ -158,7 +159,9 @@ export function Select({
           sideOffset={4}
           collisionPadding={8}
           className={cn(
-            'z-50 w-[max(var(--radix-popover-trigger-width),14rem)] max-w-[min(32rem,calc(100vw-1rem))] overflow-hidden rounded-lg border border-border-strong bg-surface-overlay text-fg shadow-overlay outline-none',
+            'z-50 w-[max(var(--radix-popover-trigger-width),14rem)] max-w-[min(32rem,calc(100vw-1rem))] overflow-hidden rounded-lg outline-none',
+            floatingSurface,
+            floatingMotion,
             'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97]',
           )}
         >

@@ -170,7 +170,7 @@ export function ComboboxList({
                   onClick={() => !item.disabled && onSelect(item.value)}
                   className={cn(
                     'relative flex min-h-7 cursor-pointer items-center gap-2 rounded-md py-1 pr-7 pl-2 text-xs select-none',
-                    'data-[active]:bg-surface-hover aria-disabled:pointer-events-none aria-disabled:opacity-45',
+                    'transition-colors duration-75 data-[active]:bg-surface-hover aria-disabled:pointer-events-none aria-disabled:opacity-45',
                     selected && 'font-medium text-accent',
                     item.className,
                   )}

@@ -142,7 +142,7 @@ export function Sidebar() {
       aria-label="Sidebar"
       data-collapsed={collapsed}
       className={cn(
-        'flex h-full shrink-0 flex-col border-r border-border bg-surface transition-[width] duration-200 ease-out',
+        'flex h-full shrink-0 flex-col border-r border-border bg-surface-chrome transition-[width] duration-200 ease-smooth',
         collapsed ? 'w-12' : 'w-64',
       )}
     >
@@ -177,9 +177,21 @@ function ModuleSwitcher({ compact = false }: { compact?: boolean }) {
   return (
     <nav
       aria-label="Modules"
+      // Each module gets room in proportion to its name, so the long ones are not cut.
+      style={
+        compact
+          ? undefined
+          : {
+              gridTemplateColumns: MODULES.map(
+                (m) => `minmax(0, ${Math.max(5, n.short(m.id).length)}fr)`,
+              ).join(' '),
+            }
+      }
       className={cn(
-        'shrink-0 gap-1 border-b border-border p-1.5',
-        compact ? 'flex flex-col items-center' : 'grid grid-cols-5',
+        'shrink-0 gap-0.5 border-b border-border-subtle',
+        compact
+          ? 'flex flex-col items-center p-1.5'
+          : 'm-2 grid rounded-lg border border-border-subtle bg-surface-sunken p-0.5',
       )}
     >
       {MODULES.map((m) => {
@@ -201,17 +213,17 @@ function ModuleSwitcher({ compact = false }: { compact?: boolean }) {
               aria-current={current ? 'page' : undefined}
               aria-label={compact ? n.module(m.id) : undefined}
               className={cn(
-                'flex items-center justify-center rounded-md font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                'flex items-center justify-center rounded-md font-semibold transition-[color,background-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                 compact
                   ? 'size-8'
-                  : 'h-10 min-w-0 flex-col gap-0.5 text-[0.5625rem] tracking-[0.08em]',
+                  : 'h-11 min-w-0 flex-col gap-1 text-[0.5625rem] tracking-[0.02em]',
                 current
-                  ? 'bg-accent-muted text-accent'
-                  : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
+                  ? 'bg-surface-raised text-fg shadow-[inset_0_1px_0_var(--hairline-top),var(--elev-raised)] ring-1 ring-border-strong [&_svg]:text-accent [&_svg]:drop-shadow-[0_0_6px_var(--accent-glow)]'
+                  : 'text-fg-subtle hover:bg-surface-hover/70 hover:text-fg',
               )}
             >
-              <Icon className="size-3.5" />
-              {!compact && n.short(m.id)}
+              <Icon className="size-4" />
+              {!compact && <span className="max-w-full truncate px-0.5">{n.short(m.id)}</span>}
             </NavLink>
           </Tooltip>
         );
@@ -228,7 +240,7 @@ function ExpandedSidebar() {
 
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border pr-2 pl-3">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border-subtle pr-2 pl-3">
         <Brand />
         <Tooltip content="Collapse sidebar" shortcut={[modKeyLabel, 'B']} side="right">
           <Button
@@ -255,17 +267,20 @@ function ExpandedSidebar() {
                   aria-expanded={open}
                   aria-controls={panelId}
                   onClick={() => toggleSection(section.id)}
-                  className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-2xs font-medium tracking-wide text-fg-subtle uppercase transition-colors hover:bg-surface-hover hover:text-fg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-2xs font-semibold tracking-[0.08em] text-fg-subtle uppercase transition-colors hover:bg-surface-hover hover:text-fg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <ChevronRight
-                    className={cn('size-3 transition-transform duration-150', open && 'rotate-90')}
+                    className={cn(
+                      'size-3 transition-transform duration-200 ease-smooth',
+                      open && 'rotate-90',
+                    )}
                   />
                   {section.label}
                 </button>
                 {section.action?.()}
               </div>
               {open && (
-                <div id={panelId} className="pb-1.5">
+                <div id={panelId} className="animate-in pb-1.5 duration-150 fade-in-0">
                   {section.render()}
                 </div>
               )}
@@ -274,7 +289,7 @@ function ExpandedSidebar() {
         })}
       </nav>
 
-      <div className="shrink-0 border-t border-border p-1.5">
+      <div className="shrink-0 border-t border-border-subtle p-1.5">
         <button
           type="button"
           onClick={() => useUiStore.getState().setSettingsOpen(true)}
@@ -301,7 +316,7 @@ function CollapsedRail() {
 
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center justify-center border-b border-border">
+      <div className="flex h-11 shrink-0 items-center justify-center border-b border-border-subtle">
         <Brand compact />
       </div>
       <ModuleSwitcher compact />
@@ -333,7 +348,7 @@ function CollapsedRail() {
           </Tooltip>
         ))}
       </nav>
-      <div className="flex shrink-0 justify-center border-t border-border py-2">
+      <div className="flex shrink-0 justify-center border-t border-border-subtle py-2">
         <Tooltip content="Settings" shortcut={[modKeyLabel, ',']} side="right">
           <Button
             variant="ghost"

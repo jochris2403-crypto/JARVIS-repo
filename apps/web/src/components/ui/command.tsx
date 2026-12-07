@@ -21,7 +21,7 @@ export function CommandInput({
       <Search className="size-4 shrink-0 text-fg-subtle" />
       <CommandPrimitive.Input
         className={cn(
-          'h-12 w-full bg-transparent text-sm text-fg outline-none placeholder:text-fg-subtle',
+          'h-12 w-full bg-transparent text-base text-fg outline-none placeholder:text-fg-subtle',
           className,
         )}
         {...props}
@@ -62,8 +62,10 @@ export function CommandItem({ className, ...props }: ComponentProps<typeof Comma
   return (
     <CommandPrimitive.Item
       className={cn(
-        'relative flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm outline-none select-none',
-        'data-[selected=true]:bg-surface-hover data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-45',
+        'relative flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm whitespace-nowrap outline-none select-none',
+        // Names never wrap; only descriptions give way, cut short.
+        '[&>span:not(.truncate)]:shrink-0 [&>.truncate]:min-w-0',
+        'transition-colors duration-75 data-[selected=true]:bg-surface-hover data-[selected=true]:text-fg data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-45',
         '[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-fg-muted data-[selected=true]:[&_svg]:text-accent',
         className,
       )}

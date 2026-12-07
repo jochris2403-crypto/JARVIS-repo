@@ -5,18 +5,20 @@ import { cn } from '@/lib/utils';
 import { Spinner } from './spinner';
 
 const buttonVariants = cva(
-  'inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-[background-color,color,border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0',
+  'inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-[background-color,color,border-color,box-shadow,transform] duration-150 ease-smooth active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0',
   {
     variants: {
       variant: {
         primary:
-          'bg-accent text-accent-fg shadow-raised hover:bg-accent-strong active:brightness-95',
+          'bg-accent text-accent-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.18),var(--elev-raised)] hover:bg-accent-strong hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.2),0_0_0_3px_var(--accent-soft)] active:brightness-95',
         secondary:
-          'border border-border-strong bg-surface-raised text-fg shadow-raised hover:bg-surface-hover hover:border-border-strong',
-        outline: 'border border-border-strong bg-transparent text-fg hover:bg-surface-hover',
+          'border border-border-strong bg-surface-raised text-fg shadow-[inset_0_1px_0_var(--hairline-top),var(--elev-raised)] hover:border-fg-subtle/45 hover:bg-surface-hover',
+        outline:
+          'border border-border-strong bg-transparent text-fg hover:border-fg-subtle/45 hover:bg-surface-hover',
         ghost: 'text-fg-muted hover:bg-surface-hover hover:text-fg',
-        danger: 'bg-danger text-white shadow-raised hover:brightness-110',
-        link: 'h-auto px-0 text-accent underline-offset-4 hover:underline',
+        danger:
+          'bg-danger text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.16),var(--elev-raised)] hover:brightness-110 hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_0_0_3px_var(--danger-muted)]',
+        link: 'h-auto px-0 text-accent underline-offset-4 hover:underline active:scale-100',
       },
       size: {
         xs: 'h-6 px-2 text-xs [&_svg]:size-3.5',

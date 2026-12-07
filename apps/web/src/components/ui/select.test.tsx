@@ -87,6 +87,6 @@ describe('normalizeUiScale', () => {
     expect(normalizeUiScale(1.5)).toBe(1.5);
     expect(normalizeUiScale(2)).toBe(1.5);
     expect(normalizeUiScale(0.3)).toBe(0.5);
-    expect(normalizeUiScale('big')).toBe(0.7);
+    expect(normalizeUiScale('big')).toBe(0.85);
   });
 });

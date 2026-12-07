@@ -529,7 +529,7 @@ function StatusLine({ buffer }: { buffer: Buffer | undefined }) {
   return (
     <div
       aria-label="Editor status"
-      className="flex h-6 shrink-0 items-center gap-4 border-t border-border bg-surface px-3 font-mono text-2xs text-fg-muted"
+      className="flex h-6 shrink-0 items-center gap-4 overflow-hidden border-t border-border bg-surface px-3 font-mono text-2xs whitespace-nowrap text-fg-muted [&>*]:shrink-0 [&>.truncate]:min-w-0 [&>.truncate]:shrink"
     >
       <span className="truncate">{buffer.path}</span>
       {buffer.binary ? (

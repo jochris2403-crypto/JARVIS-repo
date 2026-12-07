@@ -28,7 +28,7 @@ export function SegmentedControl<T extends string>({
       role="radiogroup"
       aria-label={aria['aria-label']}
       className={cn(
-        'inline-flex rounded-md border border-border-strong bg-surface p-0.5',
+        'inline-flex rounded-md border border-border-strong bg-surface-sunken p-0.5',
         className,
       )}
       onKeyDown={(e) => {
@@ -51,8 +51,10 @@ export function SegmentedControl<T extends string>({
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(optionValue)}
             className={cn(
-              'inline-flex h-6 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-              selected ? 'bg-surface-active text-fg shadow-raised' : 'text-fg-muted hover:text-fg',
+              'inline-flex h-6 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-[color,background-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              selected
+                ? 'bg-surface-raised text-fg shadow-[inset_0_1px_0_var(--hairline-top),var(--elev-raised)] ring-1 ring-border-strong'
+                : 'text-fg-muted hover:bg-surface-hover/60 hover:text-fg',
             )}
           >
             {Icon && <Icon className="size-3.5" />}

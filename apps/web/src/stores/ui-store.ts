@@ -5,10 +5,12 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { DEFAULT_THEME, isThemeId, migrateThemeId, type ThemeId } from '@/lib/themes';
 
 export type ThemePreference = ThemeId;
-/** Interface scale options. 1 is the original design size; the default is denser. */
+/** Interface scale options. 1 is the original design size; the default is a little denser. */
 export const UI_SCALES = [0.5, 0.6, 0.7, 0.75, 0.85, 1, 1.1, 1.25, 1.5] as const;
 export type UiScale = (typeof UI_SCALES)[number];
-export const DEFAULT_UI_SCALE: UiScale = 0.7;
+export const DEFAULT_UI_SCALE: UiScale = 0.85;
+/** The default before v5: still on it means never chosen, so it moves to the new one. */
+const OLD_DEFAULT_UI_SCALE = 0.7;
 
 /** Snaps any saved value to the nearest supported scale. */
 export function normalizeUiScale(value: unknown): UiScale {
@@ -91,16 +93,20 @@ export const useUiStore = create<UiState>()(
     }),
     {
       name: 'jarvis.ui',
-      version: 4,
+      version: 5,
       // v2 made the interface denser: saved scales from v1 are replaced by the new default.
       // v3 widened the scale range and added themes: unknown saved values are snapped/reset.
       // v4 renamed the palette themes: old ids are translated.
+      // v5 made text larger by default: the old default (70%) moves to the new one.
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<UiState>;
         const theme = migrateThemeId(state.theme);
         return {
           ...state,
-          uiScale: version < 2 ? DEFAULT_UI_SCALE : normalizeUiScale(state.uiScale),
+          uiScale:
+            version < 2 || (version < 5 && state.uiScale === OLD_DEFAULT_UI_SCALE)
+              ? DEFAULT_UI_SCALE
+              : normalizeUiScale(state.uiScale),
           theme: isThemeId(theme) ? theme : DEFAULT_THEME,
         };
       },

@@ -37,7 +37,7 @@ export function EmptyState({
     >
       <div
         className={cn(
-          'relative flex items-center justify-center rounded-lg border border-border-strong bg-surface-raised text-fg-muted shadow-raised',
+          'relative flex items-center justify-center rounded-xl border border-border-strong bg-surface-raised text-fg-muted shadow-[inset_0_1px_0_var(--hairline-top),0_0_0_4px_var(--surface-sunken),0_8px_24px_-12px_var(--accent-glow)]',
           large ? 'size-12' : 'size-8',
         )}
       >

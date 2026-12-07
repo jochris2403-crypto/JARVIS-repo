@@ -92,7 +92,21 @@ export async function unclickable(page: Page): Promise<string[]> {
         continue;
       }
       if (scrolledAway) continue;
-      const hit = document.elementFromPoint(x, y);
+      // Probe the middle of the part that shows: a row half scrolled out of its box is
+      // reached where it shows, not at the edge of the box.
+      let [px, py] = [x, y];
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        const cs = getComputedStyle(a);
+        if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+        const ar = a.getBoundingClientRect();
+        const top = Math.max(r.top, ar.top);
+        const bottom = Math.min(r.bottom, ar.bottom);
+        const left = Math.max(r.left, ar.left);
+        const right = Math.min(r.right, ar.right);
+        if (bottom > top && right > left) [px, py] = [(left + right) / 2, (top + bottom) / 2];
+        break;
+      }
+      const hit = document.elementFromPoint(px, py);
       if (hit && (hit === el || el.contains(hit))) continue;
       // Inside a scroll box but past the edge of an outer one (a zone that scrolls).
       let outer = false;

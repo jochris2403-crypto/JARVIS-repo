@@ -226,11 +226,12 @@ function SplitHandle({
         e.preventDefault();
       }}
       className={cn(
-        'relative z-10 shrink-0 touch-none bg-border select-none after:absolute after:transition-colors',
+        // Its own gutter (it never covers the panels next to it), a hairline in the middle.
+        'group/divider relative shrink-0 touch-none bg-bg select-none after:absolute after:bg-border after:transition-[background-color,box-shadow] after:duration-150',
         row
-          ? 'w-px cursor-col-resize after:inset-y-0 after:-left-[2px] after:w-[5px]'
-          : 'h-px cursor-row-resize after:inset-x-0 after:-top-[2px] after:h-[5px]',
-        'hover:after:bg-accent focus-visible:outline-none focus-visible:after:bg-accent',
+          ? 'w-[5px] cursor-col-resize after:inset-y-0 after:left-[2px] after:w-px'
+          : 'h-[5px] cursor-row-resize after:inset-x-0 after:top-[2px] after:h-px',
+        'hover:after:bg-accent hover:after:shadow-[0_0_0_1px_var(--accent-glow)] focus-visible:outline-none focus-visible:after:bg-accent',
       )}
     />
   );
@@ -319,24 +320,31 @@ function PanelFrame({
         <GripVertical className="size-3 shrink-0 text-fg-subtle opacity-60 group-hover/dock:opacity-100" />
         {fold}
         <Icon className="size-3.5 shrink-0 text-fg-muted" />
-        <h2 className="min-w-0 truncate text-[0.6875rem] font-semibold tracking-wide text-fg-muted uppercase">
+        <h2 className="max-w-[55%] min-w-0 shrink-0 truncate text-[0.6875rem] font-semibold tracking-wide text-fg-muted uppercase">
           {panel.title}
         </h2>
         <div className="ml-auto flex min-w-0 items-center gap-0.5">
-          {!folded && panel.actions}
-          <MoveMenu id={id} zone={zone} title={panel.title} />
-          {panel.onClose && (
-            <Tooltip content={`Hide the ${panel.title.toLowerCase()}`}>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={`Hide the ${panel.title.toLowerCase()}`}
-                onClick={panel.onClose}
-              >
-                <X />
-              </Button>
-            </Tooltip>
+          {/* When the panel is narrow its own controls scroll; move and hide always show. */}
+          {!folded && panel.actions && (
+            <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0">
+              {panel.actions}
+            </div>
           )}
+          <div className="flex shrink-0 items-center gap-0.5">
+            <MoveMenu id={id} zone={zone} title={panel.title} />
+            {panel.onClose && (
+              <Tooltip content={`Hide the ${panel.title.toLowerCase()}`}>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={`Hide the ${panel.title.toLowerCase()}`}
+                  onClick={panel.onClose}
+                >
+                  <X />
+                </Button>
+              </Tooltip>
+            )}
+          </div>
         </div>
       </header>
       {/* Folded panels keep their state (a terminal keeps running). */}

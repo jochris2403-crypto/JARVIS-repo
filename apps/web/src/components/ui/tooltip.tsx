@@ -1,6 +1,7 @@
 import { Tooltip as TooltipPrimitive } from 'radix-ui';
 import type { ComponentProps, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { floatingSurface } from './surfaces';
 import { Kbd } from './kbd';
 
 export const TooltipProvider = TooltipPrimitive.Provider;
@@ -16,8 +17,9 @@ export function TooltipContent({
       <TooltipPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          'z-50 flex items-center gap-2 rounded-md border border-border-strong bg-surface-overlay px-2 py-1 text-xs text-fg shadow-overlay',
-          'animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
+          'z-50 flex items-center gap-2 rounded-md px-2 py-1 text-xs',
+          floatingSurface,
+          'animate-in fade-in-0 zoom-in-[0.97] duration-100 ease-smooth data-[side=bottom]:slide-in-from-top-0.5 data-[side=top]:slide-in-from-bottom-0.5 data-[side=left]:slide-in-from-right-0.5 data-[side=right]:slide-in-from-left-0.5 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:duration-75',
           className,
         )}
         {...props}

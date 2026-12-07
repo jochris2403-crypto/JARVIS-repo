@@ -20,7 +20,7 @@ export function StatusBar() {
   const { tone, label } = STATUS[apiStatus];
 
   return (
-    <footer className="flex h-6 shrink-0 items-center gap-3 border-t border-border bg-surface px-2 text-2xs text-fg-subtle">
+    <footer className="flex h-6 shrink-0 items-center gap-3 border-t border-border-subtle bg-surface-chrome px-2 text-2xs text-fg-subtle">
       <Tooltip
         content={
           apiStatus === 'offline' && lastError

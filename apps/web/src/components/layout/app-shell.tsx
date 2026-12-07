@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Outlet } from 'react-router';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { useTrackActiveModule } from '@/hooks/use-active-module';
+import { useActiveModule, useTrackActiveModule } from '@/hooks/use-active-module';
 import { useGlobalShortcuts } from '@/hooks/use-global-shortcuts';
 import { useHealthMonitor } from '@/hooks/use-health-monitor';
 import { ConnectionDialog } from '@/features/connections/connection-dialog';
@@ -60,6 +60,7 @@ function useSyncRepositories() {
 
 /** The application frame: sidebar, top bar, workspace tabs, routed content, status bar. */
 export function AppShell() {
+  const module = useActiveModule();
   useHealthMonitor();
   useTrackActiveModule();
   useGlobalShortcuts();
@@ -76,7 +77,10 @@ export function AppShell() {
           <TopBar />
           <WorkspaceTabs />
           <main className="min-h-0 flex-1 overflow-auto bg-grid">
-            <Outlet />
+            {/* A module fades in when switched to (its views switch instantly). */}
+            <div key={module} className="h-full animate-in duration-200 ease-smooth fade-in-0">
+              <Outlet />
+            </div>
           </main>
           <StatusBar />
         </div>

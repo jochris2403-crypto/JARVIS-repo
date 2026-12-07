@@ -35,7 +35,7 @@ import { NotificationCenter } from './notification-center';
 
 export function TopBar() {
   return (
-    <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-surface px-3">
+    <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border-subtle bg-surface-chrome px-3">
       <ConnectionContext />
 
       <div className="min-w-0 flex-1" />

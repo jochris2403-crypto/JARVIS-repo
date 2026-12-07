@@ -91,7 +91,7 @@ export function CommandPalette() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent showClose={false} className="top-[14%] max-w-xl overflow-hidden p-0">
+      <DialogContent showClose={false} className="top-[14%] max-w-2xl overflow-hidden p-0">
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         <DialogDescription className="sr-only">
           Search for a workspace or command.

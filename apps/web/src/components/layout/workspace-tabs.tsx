@@ -26,7 +26,7 @@ export function WorkspaceTabs() {
           nav.scrollLeft += e.deltaY;
         }
       }}
-      className="flex h-9 shrink-0 items-stretch gap-0.5 overflow-x-auto border-b border-border bg-surface px-2 [scrollbar-width:none]"
+      className="flex h-9 shrink-0 items-stretch gap-0.5 overflow-x-auto border-b border-border bg-surface-chrome px-2 [scrollbar-width:none]"
     >
       {items.map((workspace) => {
         const Icon = workspace.icon;
@@ -43,9 +43,11 @@ export function WorkspaceTabs() {
               // Static classes keyed on aria-current: the tooltip's Slot merges className as a
               // string. A tab is current on its own path and on its other views' paths.
               className={cn(
-                'relative flex shrink-0 items-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap text-fg-muted transition-colors hover:text-fg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-                'after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-transparent after:transition-colors',
-                'aria-[current=page]:text-fg aria-[current=page]:after:bg-accent aria-[current=page]:[&_svg]:text-accent',
+                'relative isolate flex shrink-0 items-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap text-fg-muted hover:text-fg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+                // A soft plate on hover, and a lit bar under the current tab.
+                'before:absolute before:inset-x-0.5 before:inset-y-1.5 before:-z-10 before:rounded-md before:transition-colors before:duration-150 hover:before:bg-surface-hover',
+                'after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:scale-x-50 after:rounded-full after:bg-transparent after:opacity-0 after:transition-[transform,opacity,background-color] after:duration-200 after:ease-smooth',
+                'aria-[current=page]:text-fg aria-[current=page]:after:scale-x-100 aria-[current=page]:after:bg-accent aria-[current=page]:after:opacity-100 aria-[current=page]:after:shadow-[0_0_8px_var(--accent-glow)] aria-[current=page]:[&_svg]:text-accent',
               )}
             >
               <Icon className="size-3.5" />

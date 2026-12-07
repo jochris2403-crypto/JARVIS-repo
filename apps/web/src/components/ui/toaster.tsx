@@ -14,7 +14,7 @@ export function Toaster() {
       toastOptions={{
         classNames: {
           toast:
-            '!rounded-lg !border !border-border-strong !bg-surface-overlay !text-fg !shadow-overlay !font-sans !text-sm !gap-2.5 !py-3 !px-3.5',
+            '!rounded-xl !border !border-border-strong !bg-surface-overlay/95 !backdrop-blur-xl !text-fg !shadow-overlay !font-sans !text-sm !gap-2.5 !py-3 !px-3.5',
           description: '!text-fg-muted !text-xs',
           success: '[&_[data-icon]]:!text-success',
           error: '[&_[data-icon]]:!text-danger',

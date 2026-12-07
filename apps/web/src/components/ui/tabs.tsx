@@ -20,8 +20,8 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsP
   return (
     <TabsPrimitive.Trigger
       className={cn(
-        '-mb-px inline-flex h-8 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2 text-xs text-fg-muted transition-colors',
-        'hover:text-fg focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+        '-mb-px inline-flex h-8 shrink-0 items-center gap-1.5 rounded-t-md border-b-2 border-transparent px-2 text-xs text-fg-muted transition-[color,border-color,background-color] duration-150',
+        'hover:bg-surface-hover/50 hover:text-fg focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         'data-[state=active]:border-accent data-[state=active]:text-fg',
         '[&_svg]:size-3.5 [&_svg]:shrink-0',
         className,
