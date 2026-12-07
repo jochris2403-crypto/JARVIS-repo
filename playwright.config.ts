@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
@@ -9,6 +10,9 @@ const API_PORT = 4320;
 const WEB_URL = `http://localhost:${WEB_PORT}`;
 // Absolute: the server runs from apps/server, so a relative path would resolve there.
 const DATA_DIR = path.resolve('.jarvis-data/e2e');
+// Outside the data directory (STARK refuses to move anything inside its own data) and
+// outside this Git checkout (a folder in it would register as the STARK repository).
+const ZOHO_HOME = path.join(fs.realpathSync(os.tmpdir()), 'stark-e2e-home');
 
 // Credentials for the project-local dev MySQL instance (`npm run db:init`).
 if (fs.existsSync('.env.test')) process.loadEnvFile('.env.test');
@@ -39,7 +43,7 @@ export default defineConfig({
   ],
   webServer: {
     // Start from an empty data directory every run.
-    command: `rm -rf "${DATA_DIR}" && npm run dev`,
+    command: `rm -rf "${DATA_DIR}" "${ZOHO_HOME}" && npm run dev`,
     url: WEB_URL,
     reuseExistingServer: false,
     timeout: 60_000,
@@ -52,6 +56,13 @@ export default defineConfig({
       JARVIS_LOG_LEVEL: 'warn',
       // Claude Code's lock files go here instead of the developer's ~/.claude.
       CLAUDE_CONFIG_DIR: `${DATA_DIR}/claude`,
+      // Uninstalling Zoho projects works on fixtures, never on ~ or its Trash.
+      JARVIS_ZOHO_HOME: ZOHO_HOME,
+      JARVIS_TRASH_DIR: `${ZOHO_HOME}/.Trash`,
+      // The chat talks to a stand-in agent CLI, never the developer's own Claude Code or
+      // Copilot (and their accounts). No Copilot: a path that does not exist.
+      STARK_CHAT_CLAUDE_BIN: path.resolve('apps/server/src/test/fake-agent-cli.mjs'),
+      STARK_CHAT_COPILOT_BIN: `${DATA_DIR}/no-copilot`,
     },
   },
 });

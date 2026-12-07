@@ -1,4 +1,4 @@
-import type { HistoryEntry, HistoryListQuery } from '@jarvis/shared';
+import { getEngine, type HistoryEntry, type HistoryListQuery } from '@jarvis/shared';
 import { Blocks, Copy, History, Play, Search, SquareTerminal, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -33,6 +33,8 @@ import {
   STATUS_LABEL,
   sqlSummary,
 } from './history-format';
+import { names } from '@/lib/names';
+import { WorkspaceName } from '@/components/names';
 
 const SEARCH_DEBOUNCE_MS = 250;
 const PAGE = 200;
@@ -62,6 +64,9 @@ export function HistoryDialog() {
 
 function HistoryPanel({ onClose }: { onClose: () => void }) {
   const profiles = useConnectionStore((s) => s.profiles);
+  const activeEngine = useConnectionStore(
+    (s) => s.profiles.find((p) => p.id === s.activeId)?.engine,
+  );
   const activeId = useConnectionStore((s) => s.activeId);
   const activeDatabases = useConnectionStore((s) => s.databases);
   const revision = useHistoryStore((s) => s.revision);
@@ -118,6 +123,9 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
     }));
   };
 
+  // Names follow the engine: the filtered connection's, else the active one's.
+  const engine = profiles.find((p) => p.id === filters.connectionId)?.engine ?? activeEngine;
+  const noun = getEngine(engine).databaseNoun;
   const databaseOptions = useMemo(() => {
     const names = new Set<string>();
     for (const e of result?.entries ?? []) {
@@ -149,8 +157,8 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
           <History className="size-4 text-accent" /> Query history
         </DialogTitle>
         <DialogDescription>
-          Every query run from the Query Builder, newest first. Results are not stored — run a query
-          again to see its rows.
+          Every query run from the <WorkspaceName id="query" />, newest first. Results are not
+          stored — run a query again to see its rows.
         </DialogDescription>
       </DialogHeader>
 
@@ -164,7 +172,7 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search SQL, database or error"
+            placeholder={`Search SQL, ${noun} or error`}
             aria-label="Search history"
             className="h-7 pl-8 text-xs"
           />
@@ -183,12 +191,12 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
           ))}
         </Select>
         <Select
-          aria-label="Database"
+          aria-label={noun[0]!.toUpperCase() + noun.slice(1)}
           value={filters.database}
           onChange={(e) => setFilter('database', e.target.value)}
           className="h-7 w-40 text-xs"
         >
-          <option value="">All databases</option>
+          <option value="">All {getEngine(engine).databaseNounPlural}</option>
           {databaseOptions.map((name) => (
             <option key={name} value={name}>
               {name}
@@ -246,7 +254,7 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
             description={
               filtering
                 ? 'Nothing in the history matches these filters.'
-                : 'Queries you run from the Query Builder appear here.'
+                : `Queries you run in the ${names().workspace('query')} appear here.`
             }
             className="py-14"
           />
@@ -306,7 +314,7 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
                       </span>
                     </button>
                     <div className="flex shrink-0 items-center gap-0.5 opacity-60 group-hover:opacity-100 focus-within:opacity-100">
-                      <Tooltip content="Open in the Query Builder">
+                      <Tooltip content={`Open in the ${names().workspace('query')}`}>
                         <Button
                           size="icon-xs"
                           variant="ghost"
@@ -387,8 +395,8 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
         title={clearTarget ? `Clear the history for ${clearTarget}?` : 'Clear all query history?'}
         description={
           clearTarget
-            ? `Every recorded run on ${clearTarget} is removed from JARVIS. Saved queries and the database are not affected.`
-            : 'Every recorded run on every connection is removed from JARVIS. Saved queries and the databases are not affected.'
+            ? `Every recorded run on ${clearTarget} is removed from S.T.A.R.K.. Saved queries and the database are not affected.`
+            : 'Every recorded run on every connection is removed from S.T.A.R.K.. Saved queries and the databases are not affected.'
         }
         confirmLabel="Clear history"
         onConfirm={() => clear(filters.connectionId || undefined)}

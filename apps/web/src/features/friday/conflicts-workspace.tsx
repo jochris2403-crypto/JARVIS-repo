@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { usePanelWidth } from '@/hooks/use-panel-width';
-import { keyOf, selectTarget, useActiveStatus, useEdithStore } from '../edith/edith-store';
+import { keyOf, selectFridayTarget, useActiveStatus, useEdithStore } from '../edith/edith-store';
 import { ConflictsPanel } from './conflicts-panel';
 import { EditorPane } from './editor-pane';
 import { bufferId, useFridayStore } from './friday-store';
@@ -14,6 +14,8 @@ import { useExtensionRuntime } from './extensions/use-extension-runtime';
 import { SymbolPicker } from './symbol-picker';
 import { useDiskSync, useUnsavedGuard } from './use-editor-lifecycle';
 import { useFridayShortcuts } from './use-friday-shortcuts';
+import { names } from '@/lib/names';
+import { ModuleName } from '@/components/names';
 
 /**
  * E.D.I.T.H.'s Conflicts view: every conflicted file on the left, the selected
@@ -22,7 +24,7 @@ import { useFridayShortcuts } from './use-friday-shortcuts';
  */
 export function ConflictsWorkspace() {
   const status = useActiveStatus();
-  const key = useEdithStore((s) => keyOf(selectTarget(s)));
+  const key = useEdithStore((s) => keyOf(selectFridayTarget(s)));
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const panel = usePanelWidth('edith.conflicts', 320, 240, 640);
@@ -71,13 +73,13 @@ export function ConflictsWorkspace() {
         size="xs"
         variant="ghost"
         className="ml-auto"
-        title="Open this file as a tab in the F.R.I.D.A.Y. IDE"
+        title={`Open this file as a tab in ${names().module('friday')}`}
         onClick={() => {
           void useFridayStore.getState().open(selected);
           void navigate(fridayViewPath('explorer'));
         }}
       >
-        <CodeXml /> Open in F.R.I.D.A.Y.
+        <CodeXml /> Open in <ModuleName id="friday" />
       </Button>
     </div>
   ) : null;

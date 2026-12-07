@@ -1,6 +1,9 @@
 import { ConnectionManager } from './db/connection-manager.js';
 import type { Logger } from './lib/logger.js';
 import { loadOrCreateKey, SecretBox } from './security/secret-box.js';
+import { CassandraBrowseService } from './services/cassandra-browse.service.js';
+import { ElasticBrowseService } from './services/elastic-browse.service.js';
+import { EngineTextExecutor } from './query/engine-text-executor.js';
 import { DEFAULT_QUERY_TIMEOUT_MS, QueryExecutor } from './query/executor.js';
 import { ConnectionService } from './services/connection.service.js';
 import { QueryService } from './services/query.service.js';
@@ -18,12 +21,16 @@ import { HistoryStore } from './storage/history-store.js';
 import { SavedQueryStore } from './storage/saved-query-store.js';
 import { GitService } from './services/git.service.js';
 import { RepoStore } from './storage/repo-store.js';
+import { HomerService } from './homer/homer.service.js';
+import { KarenService } from './karen/karen.service.js';
 
 export interface Services {
   connectionService: ConnectionService;
   connectionManager: ConnectionManager;
   queryService: QueryService;
   schemaObjectService: SchemaObjectService;
+  cassandraBrowseService: CassandraBrowseService;
+  elasticBrowseService: ElasticBrowseService;
   exportService: ExportService;
   sqlService: SqlService;
   structureService: StructureService;
@@ -33,6 +40,10 @@ export interface Services {
   savedQueryService: SavedQueryService;
   overviewService: OverviewService;
   gitService: GitService;
+  /** H.O.M.E.R.: Redis connections and commands. */
+  homerService: HomerService;
+  /** K.A.R.E.N.: the API playground. */
+  karenService: KarenService;
   /** The 32-byte server key; also the root of the session-signing key. */
   masterKey: Buffer;
 }
@@ -54,6 +65,11 @@ export function createServices(options: {
     options.logger,
     options.queryTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS,
   );
+  const engineExecutor = new EngineTextExecutor(
+    connectionManager,
+    options.logger,
+    options.queryTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS,
+  );
   return {
     masterKey,
     historyService: new HistoryService(new HistoryStore(options.dataDir), connectionService),
@@ -63,12 +79,21 @@ export function createServices(options: {
     ),
     overviewService: new OverviewService(connectionManager),
     gitService: new GitService(new RepoStore(options.dataDir)),
+    homerService: new HomerService(options.dataDir, secretBox, options.logger),
+    karenService: new KarenService(options.dataDir, secretBox, options.logger),
     connectionManager,
     connectionService,
-    queryService: new QueryService(connectionService, executor),
-    schemaObjectService: new SchemaObjectService(connectionService, connectionManager, executor),
+    cassandraBrowseService: new CassandraBrowseService(connectionService, connectionManager),
+    elasticBrowseService: new ElasticBrowseService(connectionService, engineExecutor),
+    queryService: new QueryService(connectionService, executor, engineExecutor, connectionManager),
+    schemaObjectService: new SchemaObjectService(
+      connectionService,
+      connectionManager,
+      executor,
+      engineExecutor,
+    ),
     exportService: new ExportService(connectionService, connectionManager, options.logger),
-    sqlService: new SqlService(connectionService, executor),
+    sqlService: new SqlService(connectionService, executor, engineExecutor),
     structureService: new StructureService(connectionService, connectionManager),
     manageService: new ManageService(connectionService, connectionManager, executor),
     rowChangesService: new RowChangesService(

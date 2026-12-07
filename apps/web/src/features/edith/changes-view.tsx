@@ -5,6 +5,7 @@ import {
   ChevronRight,
   CircleCheck,
   FileDiff,
+  GitCompareArrows,
   Minus,
   MinusCircle,
   Plus,
@@ -13,6 +14,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router';
 import {
   applyPatch,
   discardPaths,
@@ -34,6 +36,7 @@ import { cn } from '@/lib/utils';
 import { CommitBox } from './commit-box';
 import { ConflictResolver } from './conflict-resolver';
 import { ChangeCounts, DiffView, DiffLayoutToggle } from './diff-view';
+import { fullDiffHref } from './full-diff-model';
 import { useActiveStatus, useEdithStore } from './edith-store';
 import { FileRow } from './file-row';
 import { groupStatus } from './model';
@@ -47,6 +50,7 @@ interface Selection {
 
 /** Working-tree status with one-click staging, diffs, and the commit box. */
 export function ChangesView() {
+  const navigate = useNavigate();
   const status = useActiveStatus();
   const run = useEdithStore((s) => s.run);
   const refresh = useEdithStore((s) => s.refreshStatus);
@@ -141,6 +145,17 @@ export function ChangesView() {
           >
             <MinusCircle /> Unstage all
           </Button>
+          <Tooltip content="Every uncommitted change in one diff">
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Full diff of all changes"
+              disabled={changeCount === 0 && stagedCount === 0}
+              onClick={() => navigate(fullDiffHref({ source: 'worktree' }))}
+            >
+              <GitCompareArrows />
+            </Button>
+          </Tooltip>
           <Tooltip content="Stash every change (including untracked files)">
             <Button
               size="icon-xs"

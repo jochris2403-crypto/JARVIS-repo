@@ -36,6 +36,12 @@ npx esbuild apps/server/src/index.ts \
   --outfile="$STAGE/app/server/dist/index.mjs" \
   --banner:js="import { createRequire as __jarvisRequire } from 'node:module'; const require = __jarvisRequire(import.meta.url);" \
   --log-level=warning
+# Zoho Services' extension host runs in its own process: a second bundle beside the server.
+npx esbuild apps/server/src/zoho/host/host-main.ts \
+  --bundle --platform=node --format=esm --target=node24 \
+  --outfile="$STAGE/app/server/dist/zoho-host.mjs" \
+  --banner:js="import { createRequire as __jarvisRequire } from 'node:module'; const require = __jarvisRequire(import.meta.url);" \
+  --log-level=warning
 # The server serves the web app from ../../web/dist relative to its own file.
 cp -R apps/web/dist "$STAGE/app/web/dist"
 find "$STAGE/app/web/dist" -name '*.map' -delete

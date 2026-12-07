@@ -4,6 +4,7 @@ import { errorMessage } from '@/lib/errors';
 import { notify } from '@/lib/notify';
 import { isEnabled, settingsOf } from './extensions-store';
 import { formattersFor, type ExtensionDef } from './registry';
+import { names } from '@/lib/names';
 
 type Options = Record<string, string | number | boolean>;
 
@@ -188,7 +189,7 @@ export async function formatView(view: EditorView, path: string): Promise<boolea
         : `No formatter for ${name}`,
       {
         description: available.length
-          ? 'Formatters are off until you turn them on in F.R.I.D.A.Y. → Extensions.'
+          ? `Formatters are off until you turn them on in ${names().module('friday')} → Extensions.`
           : 'Formatters cover Java, JSP, JavaScript/TypeScript, CSS, HTML, JSON, Markdown, YAML, XML and SQL.',
       },
     );

@@ -1,23 +1,22 @@
 import type { ColumnInfo, DatabaseSchema, IndexKind, TableInfo } from '@jarvis/shared';
 import {
+  Columns3,
   FileCode2,
   KeyRound,
   Link2,
   Pencil,
   Plus,
   ShieldCheck,
-  Table2,
   Trash2,
   TextCursorInput,
+  type LucideIcon,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { dataPath } from '@/features/data/paths';
 import { DefinitionPanel } from '@/features/schema/definition-panel';
-import { formatCount } from '@/lib/utils';
 import { selectActiveProfile, useConnectionStore } from '@/stores/connection-store';
 import { structurePath } from './paths';
 import {
@@ -90,12 +89,38 @@ const emptyRow = (cols: number, text: string) => (
   </tr>
 );
 
-/** One table's structure: columns, indexes and keys, foreign keys, checks and its DDL. */
-export function TableStructure({ schema, table }: { schema: DatabaseSchema; table: TableInfo }) {
+/** A tab Schematics adds to a table's structure tabs (e.g. its triggers). */
+export interface ExtraTab {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  count?: number;
+  content: ReactNode;
+}
+
+const STRUCTURE_TABS = ['columns', 'indexes', 'foreign-keys', 'checks', 'definition'] as const;
+
+/**
+ * One table's structure in Schematics: columns, indexes and keys, foreign keys,
+ * checks and its DDL, each editable in place (unless the connection is read-only).
+ * The open tab is the caller's, so it can live in the URL.
+ */
+export function TableStructure({
+  schema,
+  table,
+  tab,
+  onTabChange,
+  extraTabs = [],
+}: {
+  schema: DatabaseSchema;
+  table: TableInfo;
+  tab: string;
+  onTabChange: (tab: string) => void;
+  extraTabs?: ExtraTab[];
+}) {
   const navigate = useNavigate();
   const readOnly = useConnectionStore(selectActiveProfile)?.readOnly ?? false;
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  const [tab, setTab] = useState('columns');
   const close = () => setDialog(null);
   const primary = table.indexes.find((i) => i.primary);
   const incoming = schema.tables.flatMap((t) =>
@@ -104,49 +129,16 @@ export function TableStructure({ schema, table }: { schema: DatabaseSchema; tabl
       .map((fk) => ({ table: t.name, fk })),
   );
   const writeTitle = readOnly ? 'This connection is read-only' : undefined;
+  const known = [...STRUCTURE_TABS, ...extraTabs.map((t) => t.id)] as string[];
+  const value = known.includes(tab) ? tab : 'columns';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-surface px-3 py-2 text-xs">
-        <span className="font-mono font-semibold">{table.name}</span>
-        <span className="text-fg-muted">
-          <span className="font-mono text-fg">{table.columns.length}</span> columns
-        </span>
-        {table.engine && <span className="text-fg-muted">{table.engine}</span>}
-        {table.collation && <span className="font-mono text-fg-muted">{table.collation}</span>}
-        {table.rowEstimate !== null && (
-          <span className="text-fg-muted">≈ {formatCount(table.rowEstimate)} rows</span>
-        )}
-        {table.comment && <span className="truncate text-fg-subtle">“{table.comment}”</span>}
-        <div className="ml-auto flex items-center gap-1">
-          <Button size="xs" variant="ghost" onClick={() => void navigate(dataPath(table.name))}>
-            <Table2 /> Browse data
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={readOnly}
-            title={writeTitle}
-            onClick={() => void navigate(structurePath(table.name, 'rename'))}
-          >
-            <TextCursorInput /> Rename
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            className="hover:text-danger"
-            disabled={readOnly}
-            title={writeTitle}
-            onClick={() => void navigate(structurePath(table.name, 'drop'))}
-          >
-            <Trash2 /> Drop table
-          </Button>
-        </div>
-      </div>
-
-      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
+      <Tabs value={value} onValueChange={onTabChange} className="flex min-h-0 flex-1 flex-col">
         <TabsList className="bg-surface">
-          <TabsTrigger value="columns">Columns ({table.columns.length})</TabsTrigger>
+          <TabsTrigger value="columns">
+            <Columns3 /> Columns ({table.columns.length})
+          </TabsTrigger>
           <TabsTrigger value="indexes">
             <KeyRound /> Indexes & keys ({table.indexes.length})
           </TabsTrigger>
@@ -156,8 +148,14 @@ export function TableStructure({ schema, table }: { schema: DatabaseSchema; tabl
           <TabsTrigger value="checks">
             <ShieldCheck /> Checks ({table.checks.length})
           </TabsTrigger>
-          <TabsTrigger value="ddl">
-            <FileCode2 /> CREATE TABLE
+          {extraTabs.map((t) => (
+            <TabsTrigger key={t.id} value={t.id}>
+              <t.icon /> {t.label}
+              {t.count !== undefined && ` (${t.count})`}
+            </TabsTrigger>
+          ))}
+          <TabsTrigger value="definition">
+            <FileCode2 /> Definition
           </TabsTrigger>
         </TabsList>
 
@@ -349,8 +347,19 @@ export function TableStructure({ schema, table }: { schema: DatabaseSchema; tabl
                   <td className="px-3 py-1 font-mono">{fk.name}</td>
                   <td className="px-3 py-1 font-mono text-fg-muted">{fk.columns.join(', ')}</td>
                   <td className="px-3 py-1 font-mono text-fg-muted">
-                    {fk.referencedSchema !== schema.database && `${fk.referencedSchema}.`}
-                    {fk.referencedTable} ({fk.referencedColumns.join(', ')})
+                    {fk.referencedSchema !== schema.database ? (
+                      `${fk.referencedSchema}.${fk.referencedTable}`
+                    ) : (
+                      // Follow the relationship to the parent table.
+                      <button
+                        type="button"
+                        className="text-accent hover:underline"
+                        onClick={() => void navigate(structurePath(fk.referencedTable))}
+                      >
+                        {fk.referencedTable}
+                      </button>
+                    )}{' '}
+                    ({fk.referencedColumns.join(', ')})
                   </td>
                   <td className="px-3 py-1 text-fg-muted">{fk.onDelete}</td>
                   <td className="px-3 py-1 text-fg-muted">{fk.onUpdate}</td>
@@ -391,9 +400,9 @@ export function TableStructure({ schema, table }: { schema: DatabaseSchema; tabl
 
         <TabsContent value="checks" className="flex flex-col">
           <p className="border-b border-border bg-surface px-3 py-1.5 text-2xs text-fg-subtle">
-            A CHECK condition is an SQL expression, which JARVIS does not accept from the browser
-            for structural changes. Write new ones in the SQL editor; existing ones can be dropped
-            here.
+            A CHECK condition is an SQL expression, which S.T.A.R.K. does not accept from the
+            browser for structural changes. Write new ones in the SQL editor; existing ones can be
+            dropped here.
           </p>
           <table aria-label="Checks" className="w-full text-xs">
             <thead className="sticky top-0 bg-surface text-2xs text-fg-muted">
@@ -427,7 +436,12 @@ export function TableStructure({ schema, table }: { schema: DatabaseSchema; tabl
           </table>
         </TabsContent>
 
-        <TabsContent value="ddl">
+        {extraTabs.map((t) => (
+          <TabsContent key={t.id} value={t.id}>
+            {t.content}
+          </TabsContent>
+        ))}
+        <TabsContent value="definition">
           <DefinitionPanel object={{ kind: 'table', name: table.name }} />
         </TabsContent>
       </Tabs>

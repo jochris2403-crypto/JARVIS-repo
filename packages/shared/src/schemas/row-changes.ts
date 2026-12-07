@@ -94,7 +94,7 @@ export type RowChangesApplyRequest = z.input<typeof rowChangesApplyRequestSchema
 export const previewStatementSchema = z.object({
   changeId: z.string(),
   kind: z.enum(['insert', 'update', 'delete']),
-  /** The statement as executed: values are `?` placeholders bound separately. */
+  /** The statement as executed: values are placeholders (`?` for MySQL, `$1…` for PostgreSQL) bound separately. */
   sql: z.string(),
   /** The same statement with values inlined, for people to read. Never executed. */
   displaySql: z.string(),
@@ -150,6 +150,8 @@ export const rowChangeFailureSchema = z.object({
   expected: z.number().optional(),
   actual: z.number().optional(),
   mysqlCode: z.string().nullable().optional(),
+  /** PostgreSQL's SQLSTATE for the error, e.g. `23505`. */
+  sqlState: z.string().optional(),
 });
 export type RowChangeFailure = z.infer<typeof rowChangeFailureSchema>;
 

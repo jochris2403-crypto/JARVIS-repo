@@ -5,12 +5,12 @@ import { useDockStore } from '../layout/dock-store';
 import { focusChat } from './chat-focus';
 import { shortcutHint } from '../shortcuts';
 
-/** Shows or hides the Claude chat; sits beside the terminal button. */
+/** Shows or hides the agent chat; sits beside the terminal button. */
 export function ChatButton() {
   const open = useDockStore((s) => s.chatOpen);
   return (
     <Tooltip
-      content={open ? 'Hide the Claude chat' : 'Chat with Claude'}
+      content={open ? 'Hide the chat' : 'Chat with a coding agent'}
       shortcut={[shortcutHint('toggleChat')]}
     >
       <button

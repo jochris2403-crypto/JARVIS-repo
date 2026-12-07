@@ -2,6 +2,73 @@
 
 A dated log of what was built and verified. The checklist view is in [TASKS.md](../TASKS.md).
 
+## 2026-12-04 — V.E.R.O.N.I.C.A.: PostgreSQL and Cassandra; themes renamed; Settings dialog
+
+- **V.E.R.O.N.I.C.A.** (Views, Entities, Rows, Objects, Nodes, Indexes, Clusters & Analytics) replaces J.A.R.V.I.S. as the database module; the module id, URLs and `JARVIS_*` settings stay.
+  - Connections carry an `engine` (`mysql`, `postgres`, `cassandra`). New connection asks for the engine first and shows that engine's fields.
+  - PostgreSQL (`pg`): schemas in the database picker, introspection including foreign keys (Relationship Designer works), overview, DDL, counts, a read-only Data Explorer compiled to parameterised SQL, and the SQL editor (one statement per transaction, server-side cancel, cursor-limited reads).
+  - Cassandra (`cassandra-driver`): keyspaces, tables, materialised views, indexes, functions and aggregates, overview (cluster, nodes, data centres, replication), rebuilt DDL, the CQL editor (BATCH as one statement), and a Data Explorer that pages forward or reads one partition.
+  - Tabs, Alt shortcuts and the palette follow the engine; MySQL-only views show a notice with a way back.
+  - Dev instances: `npm run pg:init` (5433) and `npm run cassandra:init` (9043); 15 live engine tests.
+- **Themes:** palettes renamed (Arctic, Ember, Amber, Orchid, Cobalt, Carbon, Circuit, Sandstone) with the same colours; old ids migrate.
+- **Settings** is a dialog. Choosing a theme shows a clickable mock-up of the app in it; Save applies, Cancel discards.
+- **FRIDAY:** ⌘W closes the tab (installed app window); Alt+W kept.
+- **HOMER:** no longer connects on its own; pick a connection.
+
+## 2026-12-04 — EDITH Diff view and reset fixes, FRIDAY Eclipse keys, HOMER new keys of every type
+
+- **E.D.I.T.H.:**
+  - New Diff view (`/edith/diff`, Alt+0) for the full diff of uncommitted, unstaged or staged changes, a commit or stash, or two revisions (optionally since they split). It has a changed-files-only mode, file and status filters, context up to the whole file, ignore whitespace and a side list of files. Changes, History, Stash and Branches link into it. The server's diff gained `source=worktree` and `mergeBase=1`.
+  - Reset: a typed revision such as `HEAD~5` is resolved to a commit once, so it no longer moves after the reset or fails with a 400; the list follows the first parent the way `HEAD~n` counts, with merged-in commits behind a checkbox; overlapping rows fixed.
+  - The top-bar branch switcher lists local branches only, with a link to Branches for remote ones.
+  - Finished fetch / pull / push cards leave after 5 s (12 s when failed), paused while the pointer is on them.
+- **F.R.I.D.A.Y.:**
+  - Eclipse key bindings in the editor (⌘D deletes the line, ⌘⌥↓/↑ copy lines, Shift+Enter / ⌘⌥Enter insert a line, ⌘⇧X/Y case, ⌘I indent, and more), listed in Settings. ⌘K stays the command palette, so Eclipse's ⌘K find-next is not bound; add-next-occurrence moved to ⌘⇧D.
+  - Search results: one card per file; matches close together share their context lines instead of repeating them, and a divider counts the lines left out between blocks.
+- **H.O.M.E.R.:** the New key dialog has a type dropdown and an editor per type: string, hash, list, set, sorted set, stream, JSON (RedisJSON), geo and HyperLogLog, with all items created at once. Errors of commands queued in MULTI are now reported instead of ignored.
+
+**Verified:** `npm run verify` passes (shared 73, server 331, web 328). Checked in the browser on the isolated stack: the Diff view on a merge-heavy test repository, ⌘D / ⌘⌥↓ / Shift+Enter in the editor, search results, and creating a hash against the project-local Redis.
+
+## 2026-12-03 — Zoho Services in F.R.I.D.A.Y.
+
+- **Extension host:**
+  - The Zoho Services extension, the same one VS Code runs, now runs inside FRIDAY under its own name.
+  - The server forks a host process that loads the installed extension's starter.
+  - FRIDAY's `zcode` and a small `vscode` stub take the place of VS Code's adapter.
+  - It talks to the server over IPC, and the server talks to the browser over `/api/zoho/socket`.
+  - The extension is loaded from where it is installed and never copied into the repository.
+- **In FRIDAY:**
+  - A Zoho Services view (Alt+4) with the extension's menu, the Deployment Viewer and its other trees, context menus driven by `when` clauses, and view actions.
+  - Its dialogs, notifications and progress.
+  - Output channels and a Problems tab in a new Output panel.
+  - Its tasks in the terminal, its settings (user, workspace, and the project's `.vscode/settings.json`), and palette commands.
+  - Files it opens outside the repositories appear as editor tabs.
+- **Java:**
+  - VS Code's Java language server runs headless with a private workspace, imports the Java projects and builds on change.
+  - Compile errors appear in the editor and in Problems.
+  - The Java debugger follows VS Code's launch flow, from `$Auto` classpaths and the integrated terminal to argfiles.
+  - Debugging has gutter breakpoints (kept across restarts), a debug toolbar, Call Stack, Variables, a Debug Console with evaluate, VS Code's debug keys, restart and hot code replace.
+- **Verified:**
+  - `npm run verify` is clean, and all 44 end-to-end tests pass.
+  - On a sample Java project, the real language server reported a type-mismatch error, and the real debugger stopped at a breakpoint, showed locals, evaluated an expression, stepped and ran to exit.
+  - In the browser, with a stand-in extension using the real one's `zcode` calls: menu, form validation, alert, Deployment Viewer opening an external `server.xml`, a task in the terminal, F9 breakpoint, Debug from the extension's menu, stepping, Problems and Debug Console.
+- **Not verified:**
+  - Activating the real extension.
+  - A real clone, a deployment download, or a Tomcat start (they need the company's servers and a database).
+
+## 2026-12-03 — H.O.M.E.R. (Redis), K.A.R.E.N. (API playground), FRIDAY fixes, Karen themes
+
+- **F.R.I.D.A.Y.:** ⌘O now lists JavaScript symbols that were missing (object-literal methods, prototype and `exports` assignments, class expressions) and works across the other languages (methods in Python/PHP/Rust classes, CSS rules, a text outline for SQL, Ruby, Lua, shell and grammars without declarations). Binary files open in a viewer (images with zoom, PDF, audio/video, fonts) or a hex view, through a new raw-file endpoint; SVG has Code / Preview. The worktree switcher is a searchable list with one clear row per worktree.
+- **Themes:** Karen Light and Iron Spider.
+- **H.O.M.E.R.** (`/homer/keys`, `/console`, `/server`): saved Redis connections (ioredis; passwords encrypted), key browser with SCAN, tree and type filter, editors for every type, a redis-cli style console with confirmation for dangerous commands and read-only enforcement, and a server dashboard. `npm run redis:init` starts a project-local Redis for development and tests.
+- **K.A.R.E.N.** (`/karen/requests`, `/environments`, `/history`): an HTTP client sent from the server, with tabs, params, headers, auth, bodies, no-code checks, environments with encrypted secrets, collections, history and cURL import/export.
+- Verified: `npm run verify` clean (707 unit and integration tests); all 44 end-to-end tests pass, including the new H.O.M.E.R. and K.A.R.E.N. flows; screens checked in the browser in the Karen, Karen Light and Iron Spider themes.
+
+## 2026-12-03 — Relationship Designer: one table at a time
+
+- `/relationships` now opens on a searchable list of tables with their parent and child counts. Choosing one (`?table=X`) shows only X and its related tables for the chosen option (direct parents and children, all parents, all children, everything connected), with a panel listing each relation level by level: columns, cardinality, constraint, delete rule. Clicking a table in the diagram or the panel moves to it and keeps the option; Back and a breadcrumb trail step back. The full diagram is still there as "Whole database" (`?view=diagram`), with "By table" to return.
+- Verified: `npm run verify` clean; 4 new end-to-end tests (list, direct view, walking and the trail, explorer link and switching views) plus the existing 12 for the whole diagram pass.
+
 ## 2026-11-27 — Phases 7, 8 and 9 ✅ (and themes, interface scale, searchable dropdowns)
 
 - **Phase 7 — record editing:** insert/edit forms generated from column metadata, inline cell editing with a pending-changes bar, single and bulk delete, bulk "set column". Server preview with exact statements, affected-row and cascade counts; one transaction on apply, re-checked and rolled back on any mismatch or error.

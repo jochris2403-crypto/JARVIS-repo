@@ -1,6 +1,8 @@
 import { EditorView } from '@codemirror/view';
 import {
   Box,
+  Package,
+  Paintbrush,
   Braces,
   Hash,
   Hammer,
@@ -29,6 +31,8 @@ const KIND_ICON: Record<SymbolKind, LucideIcon> = {
   method: Parentheses,
   function: SquareFunction,
   field: Variable,
+  object: Package,
+  rule: Paintbrush,
   heading: Hash,
 };
 
@@ -41,6 +45,8 @@ const KIND_TONE: Record<SymbolKind, string> = {
   method: 'text-accent',
   function: 'text-accent',
   field: 'text-success',
+  object: 'text-warning',
+  rule: 'text-success',
   heading: 'text-fg-muted',
 };
 

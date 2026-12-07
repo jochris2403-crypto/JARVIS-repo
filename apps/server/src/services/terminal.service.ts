@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -67,6 +68,8 @@ export interface TerminalListener {
 interface Session {
   info: TerminalSession;
   pty: Pty;
+  /** Runs a command (a task) rather than an interactive shell. */
+  task: boolean;
   /** Names the foreground process has when the shell itself is idle. */
   idleNames: Set<string>;
   /** Recent output, replayed to a socket that attaches later. */
@@ -98,6 +101,57 @@ export interface TerminalServiceOptions {
   detachedTtlMs?: number;
   pollMs?: number;
   now?: () => number;
+}
+
+/** A `Pty` over plain pipes, for running a task when node-pty is not installed. */
+function pipePty(
+  file: string,
+  args: string[],
+  options: { cwd: string; env: Record<string, string> },
+): Pty {
+  const child = spawn(file, args, {
+    cwd: options.cwd,
+    env: options.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const name = path.basename(file);
+  return {
+    pid: child.pid ?? 0,
+    get process() {
+      return name;
+    },
+    onData(listener) {
+      const relay = (chunk: Buffer) => listener(chunk.toString('utf8').replace(/\r?\n/g, '\r\n'));
+      child.stdout.on('data', relay);
+      child.stderr.on('data', relay);
+      return {
+        dispose: () => {
+          child.stdout.off('data', relay);
+          child.stderr.off('data', relay);
+        },
+      };
+    },
+    onExit(listener) {
+      let done = false;
+      const finish = (code: number | null) => {
+        if (done) return;
+        done = true;
+        listener({ exitCode: code ?? 1 });
+      };
+      child.on('close', finish);
+      child.on('error', () => finish(1));
+      return { dispose: () => child.off('close', finish) };
+    },
+    write(data) {
+      child.stdin.write(data);
+    },
+    resize() {
+      // Pipes have no size.
+    },
+    kill(signal) {
+      child.kill((signal as NodeJS.Signals | undefined) ?? 'SIGTERM');
+    },
+  };
 }
 
 /** Markers of a Claude Code session that may have started JARVIS (one is a secret). */
@@ -199,23 +253,52 @@ export class TerminalService {
     };
   }
 
-  create(input: { repoId: string; cwd: string; cols: number; rows: number }): TerminalSession {
-    const reason = this.unavailableReason();
+  create(input: {
+    repoId: string;
+    cwd: string;
+    cols: number;
+    rows: number;
+    /** Runs this command line (in a login shell) instead of an interactive shell: a task. */
+    command?: string;
+    env?: Record<string, string>;
+    /** The tab's name (a task's label). */
+    title?: string;
+    onExit?: (exitCode: number) => void;
+  }): TerminalSession {
+    const isTask = input.command !== undefined;
+    // A task needs no pseudo-terminal module: it falls back to plain pipes.
+    const reason = isTask
+      ? this.options.enabled
+        ? null
+        : (this.options.reason ?? 'The terminal is turned off.')
+      : this.unavailableReason();
     if (reason) throw new AppError('FORBIDDEN', reason);
-    if (this.sessions.size >= this.maxSessions) {
+    // Tasks end on their own, so they do not count against the limit.
+    const shells = [...this.sessions.values()].filter((s) => !s.task).length;
+    if (!isTask && shells >= this.maxSessions) {
       throw new AppError(
         'CONFLICT',
         `At most ${this.maxSessions} terminals can be open; close one first`,
       );
     }
-    const args = process.platform === 'win32' ? [] : ['-l'];
-    const pty = this.module()!.spawn(this.shell, args, {
+    const args = isTask
+      ? process.platform === 'win32'
+        ? ['/d', '/s', '/c', input.command!]
+        : ['-l', '-c', input.command!]
+      : process.platform === 'win32'
+        ? []
+        : ['-l'];
+    const file =
+      isTask && process.platform === 'win32' ? (process.env.COMSPEC ?? 'cmd.exe') : this.shell;
+    const spawnOptions = {
       name: 'xterm-256color',
       cols: input.cols,
       rows: input.rows,
       cwd: input.cwd,
-      env: { ...shellEnv(), ...this.extraEnv() },
-    });
+      env: { ...shellEnv(), ...this.extraEnv(), ...(input.env ?? {}) },
+    };
+    const module = this.module();
+    const pty = module ? module.spawn(file, args, spawnOptions) : pipePty(file, args, spawnOptions);
     const base = path.basename(this.shell).replace(/\.exe$/i, '');
     const session: Session = {
       info: {
@@ -227,9 +310,12 @@ export class TerminalService {
         busy: false,
         createdAt: new Date(this.now()).toISOString(),
         exitCode: null,
+        ...(input.title ? { title: input.title } : {}),
       },
       pty,
-      idleNames: new Set([base, `-${base}`, 'login']),
+      task: isTask,
+      // A task is busy until it exits.
+      idleNames: isTask ? new Set<string>() : new Set([base, `-${base}`, 'login']),
       chunks: [],
       size: 0,
       cols: input.cols,
@@ -253,6 +339,11 @@ export class TerminalService {
       session.info.busy = false;
       this.broadcast(session, { t: 'exit', code: exitCode });
       if (session.listeners.size === 0) this.scheduleReap(session, 5 * 60_000);
+      try {
+        input.onExit?.(exitCode);
+      } catch {
+        // The listener's own failure must not break the terminal.
+      }
     });
     this.sessions.set(session.info.id, session);
     this.scheduleReap(session, this.detachedTtlMs);

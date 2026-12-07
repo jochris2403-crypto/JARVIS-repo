@@ -79,7 +79,7 @@ test.describe.configure({ mode: 'serial' });
 test.describe('table structure and record editing', () => {
   test('changes a table structure with previewed, confirmed SQL', async ({ page }) => {
     await openScratch(page);
-    await page.goto(`/structure?table=gadgets`);
+    await page.goto(`/schema?object=table%3Agadgets`);
     await expect(page.getByRole('button', { name: 'Drop column price' })).toBeVisible();
 
     // Add a column: the server-generated SQL is shown before anything runs.

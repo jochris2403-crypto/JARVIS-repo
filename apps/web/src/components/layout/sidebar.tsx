@@ -1,5 +1,7 @@
 import {
   Bookmark,
+  DatabaseZap,
+  FolderOpen,
   FolderGit2,
   ChevronRight,
   Database,
@@ -16,7 +18,6 @@ import type { ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { MODULE_HOME } from '@/app/modules';
 import { MODULE_ICONS } from '@/app/module-icons';
-import { SETTINGS_PATH } from '@/app/paths';
 import { LogoMark, Wordmark } from '@/components/brand/logo';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -24,12 +25,18 @@ import { ConnectionList } from '@/features/connections/connection-list';
 import { AddRepositoryButton, RepositoryList } from '@/features/edith/repository-list';
 import { useActiveModule } from '@/hooks/use-active-module';
 import { ExplorerList } from '@/features/explorer/explorer-list';
+import {
+  AddRedisConnectionButton,
+  RedisConnectionList,
+} from '@/features/homer/redis-connection-list';
+import { KarenCollections, NewCollectionButton } from '@/features/karen/karen-sidebar';
 import { RecentActivity } from '@/features/history/recent-activity';
 import { NewFolderButton, SavedList } from '@/features/saved/saved-list';
 import { cn, modKeyLabel } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useSystemStore } from '@/stores/system-store';
 import { useUiStore, type SidebarSectionId } from '@/stores/ui-store';
+import { useNames } from '@/lib/names';
 
 interface SidebarSection {
   id: SidebarSectionId;
@@ -99,11 +106,33 @@ const EDITH_SECTIONS: readonly SidebarSection[] = [
   },
 ];
 
+const HOMER_SECTIONS: readonly SidebarSection[] = [
+  {
+    id: 'redis',
+    label: 'Redis connections',
+    icon: DatabaseZap,
+    render: () => <RedisConnectionList />,
+    action: () => <AddRedisConnectionButton />,
+  },
+];
+
+const KAREN_SECTIONS: readonly SidebarSection[] = [
+  {
+    id: 'collections',
+    label: 'Collections',
+    icon: FolderOpen,
+    render: () => <KarenCollections />,
+    action: () => <NewCollectionButton />,
+  },
+];
+
 const SECTIONS: Record<ModuleId, readonly SidebarSection[]> = {
   jarvis: JARVIS_SECTIONS,
   edith: EDITH_SECTIONS,
   // F.R.I.D.A.Y. edits the same repositories E.D.I.T.H. manages.
   friday: EDITH_SECTIONS,
+  homer: HOMER_SECTIONS,
+  karen: KAREN_SECTIONS,
 };
 
 export function Sidebar() {
@@ -144,12 +173,13 @@ function Brand({ compact = false }: { compact?: boolean }) {
 /** Switches between the suite's modules; each opens at its home view. */
 function ModuleSwitcher({ compact = false }: { compact?: boolean }) {
   const active = useActiveModule();
+  const n = useNames();
   return (
     <nav
       aria-label="Modules"
       className={cn(
-        'flex shrink-0 gap-1 border-b border-border p-1.5',
-        compact ? 'flex-col items-center' : 'items-stretch',
+        'shrink-0 gap-1 border-b border-border p-1.5',
+        compact ? 'flex flex-col items-center' : 'grid grid-cols-5',
       )}
     >
       {MODULES.map((m) => {
@@ -160,8 +190,8 @@ function ModuleSwitcher({ compact = false }: { compact?: boolean }) {
             key={m.id}
             content={
               <span className="flex flex-col gap-0.5">
-                <span className="font-medium">{m.name}</span>
-                <span className="text-fg-muted">{m.tagline}</span>
+                <span className="font-medium">{n.module(m.id)}</span>
+                <span className="text-fg-muted">{n.stark ? m.tagline : m.description}</span>
               </span>
             }
             side={compact ? 'right' : 'bottom'}
@@ -169,17 +199,19 @@ function ModuleSwitcher({ compact = false }: { compact?: boolean }) {
             <NavLink
               to={MODULE_HOME[m.id]}
               aria-current={current ? 'page' : undefined}
-              aria-label={compact ? m.name : undefined}
+              aria-label={compact ? n.module(m.id) : undefined}
               className={cn(
-                'flex items-center justify-center gap-1.5 rounded-md text-xs font-semibold tracking-[0.12em] transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                compact ? 'size-8' : 'h-7 flex-1',
+                'flex items-center justify-center rounded-md font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                compact
+                  ? 'size-8'
+                  : 'h-10 min-w-0 flex-col gap-0.5 text-[0.5625rem] tracking-[0.08em]',
                 current
                   ? 'bg-accent-muted text-accent'
                   : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
               )}
             >
               <Icon className="size-3.5" />
-              {!compact && m.shortName}
+              {!compact && n.short(m.id)}
             </NavLink>
           </Tooltip>
         );
@@ -243,20 +275,14 @@ function ExpandedSidebar() {
       </nav>
 
       <div className="shrink-0 border-t border-border p-1.5">
-        <NavLink
-          to={SETTINGS_PATH}
-          className={({ isActive }) =>
-            cn(
-              'flex h-8 items-center gap-2 rounded-md px-2 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-              isActive
-                ? 'bg-surface-active text-fg'
-                : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
-            )
-          }
+        <button
+          type="button"
+          onClick={() => useUiStore.getState().setSettingsOpen(true)}
+          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <Settings className="size-4" />
           Settings
-        </NavLink>
+        </button>
       </div>
     </>
   );
@@ -309,10 +335,13 @@ function CollapsedRail() {
       </nav>
       <div className="flex shrink-0 justify-center border-t border-border py-2">
         <Tooltip content="Settings" shortcut={[modKeyLabel, ',']} side="right">
-          <Button variant="ghost" size="icon-sm" asChild>
-            <NavLink to={SETTINGS_PATH} aria-label="Settings">
-              <Settings />
-            </NavLink>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Settings"
+            onClick={() => useUiStore.getState().setSettingsOpen(true)}
+          >
+            <Settings />
           </Button>
         </Tooltip>
       </div>

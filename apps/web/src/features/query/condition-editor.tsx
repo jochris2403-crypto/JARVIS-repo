@@ -1,6 +1,5 @@
 import {
   CONDITION_OPERATORS,
-  OPERATOR_SQL,
   QUERY_MAX_CONDITION_DEPTH,
   isComparisonOperator,
   isListOperator,
@@ -16,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { operatorLabel, useQueryDialect } from './engine';
 import {
   ADVANCED_OPERATOR_LABEL,
   JSON_OPERATORS,
@@ -204,6 +204,7 @@ function ConditionRow({ condition, ctx }: { condition: ConditionNode; ctx: Edito
   const op = condition.operator;
   const comparesColumns = isComparisonOperator(op) && condition.rightKind === 'column';
   const advanced = isSubqueryOperator(op) || isJsonOperator(op);
+  const { engine } = useQueryDialect();
 
   return (
     <div
@@ -234,7 +235,7 @@ function ConditionRow({ condition, ctx }: { condition: ConditionNode; ctx: Edito
       >
         {CONDITION_OPERATORS.map((operator) => (
           <option key={operator} value={operator}>
-            {OPERATOR_SQL[operator]}
+            {operatorLabel(operator, engine)}
           </option>
         ))}
         {ctx.advanced && (

@@ -2,15 +2,23 @@ import { gotoLine, openSearchPanel } from '@codemirror/search';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { fridayViewPath } from '@/app/modules';
-import { keyOf, selectTarget, useEdithStore } from '../edith/edith-store';
+import { keyOf, selectFridayTarget, useEdithStore } from '../edith/edith-store';
 import { EditorView } from '@codemirror/view';
 import { gotoConflict } from './editor/conflicts';
 import { documentSymbols } from './editor/symbols';
 import { formatView } from './extensions/format';
 import { editorStates, getActiveView, useFridayStore } from './friday-store';
 import { useDockStore } from './layout/dock-store';
+import { addSelectionToChat } from './chat/chat-context';
 import { toggleChatPanel } from './chat/chat-focus';
-import { commandForEvent, type FridayCommand } from './shortcuts';
+import {
+  commandForEvent,
+  javaCommandForEvent,
+  type FridayCommand,
+  type IdeCommand,
+} from './shortcuts';
+import { javaKeysApply } from '../zoho/java-editor';
+import { runIdeCommand } from './ide/commands';
 import { mentionSelection } from './claude/claude-bridge';
 import { controllerOf, isInTerminal } from './terminal/terminal-io';
 import {
@@ -21,7 +29,7 @@ import {
 } from './terminal/terminal-store';
 
 function activeTabId(): string | null {
-  const key = keyOf(selectTarget(useEdithStore.getState()));
+  const key = keyOf(selectFridayTarget(useEdithStore.getState()));
   return key ? (useFridayStore.getState().active[key] ?? null) : null;
 }
 
@@ -32,6 +40,10 @@ const TERMINAL_MAC_COMMANDS = new Set<FridayCommand>(['quickOpen', 'saveAll', 's
 
 /** Commands that make sense where a single file is edited without tabs (E.D.I.T.H.'s Conflicts view). */
 const SINGLE_FILE_COMMANDS = new Set<FridayCommand>([
+  'nextChange',
+  'prevChange',
+  'peekChange',
+  'toggleBlame',
   'save',
   'find',
   'replace',
@@ -126,7 +138,7 @@ export function useFridayShortcuts(scope: ShortcutScope = { mode: 'ide' }): void
         }
         case 'nextTab':
         case 'prevTab': {
-          const key = keyOf(selectTarget(useEdithStore.getState()));
+          const key = keyOf(selectFridayTarget(useEdithStore.getState()));
           const tabs = key ? (store.tabs[key] ?? []) : [];
           const id = activeBufferId();
           if (!tabs.length) return;
@@ -188,6 +200,9 @@ export function useFridayShortcuts(scope: ShortcutScope = { mode: 'ide' }): void
         case 'toggleChat':
           toggleChatPanel();
           return;
+        case 'addToChat':
+          addSelectionToChat(view);
+          return;
         case 'runSelection': {
           if (!view || !activeBufferId()) return;
           const sel = view.state.selection.main;
@@ -197,11 +212,15 @@ export function useFridayShortcuts(scope: ShortcutScope = { mode: 'ide' }): void
           if (text.trim()) void runInTerminal(text);
           return;
         }
+        default:
+          runIdeCommand(command as IdeCommand, (to) => void navigate(to));
       }
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat && event.code !== 'F7') return;
+      // Eclipse's Java keys (⌘⇧O organize imports…) belong to the Java editor.
+      if (javaCommandForEvent(event) && javaKeysApply(event.target)) return;
       const command = commandForEvent(event);
       if (!command || (mode === 'file' && !SINGLE_FILE_COMMANDS.has(command))) return;
       if (

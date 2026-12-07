@@ -1,6 +1,7 @@
 import {
   AGGREGATE_FUNCTIONS,
   DISTINCT_AGGREGATES,
+  aggregateUnsupported,
   type AggregateFunction,
   type DatabaseSchema,
 } from '@jarvis/shared';
@@ -10,6 +11,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { ConditionEditor } from './condition-editor';
+import { aggregateSqlName, useQueryDialect } from './engine';
 import {
   addAggregate,
   aggregateLabel,
@@ -24,13 +26,13 @@ import {
 import { Hint, OperandSelect, RemoveButton, Section } from './parts';
 import { useBuilderScope } from './scope';
 
-const FUNCTION_LABEL: Partial<Record<AggregateFunction, string>> = {
-  COUNT: 'COUNT — number of rows',
-  SUM: 'SUM — total',
-  AVG: 'AVG — average',
-  MIN: 'MIN — smallest',
-  MAX: 'MAX — largest',
-  GROUP_CONCAT: 'GROUP_CONCAT — join values',
+const FUNCTION_DESCRIPTION: Partial<Record<AggregateFunction, string>> = {
+  COUNT: 'number of rows',
+  SUM: 'total',
+  AVG: 'average',
+  MIN: 'smallest',
+  MAX: 'largest',
+  GROUP_CONCAT: 'join values',
 };
 
 export function AggregatesSection({
@@ -41,6 +43,7 @@ export function AggregatesSection({
   hasIssue: boolean;
 }) {
   const { state, update } = useBuilderScope();
+  const dialect = useQueryDialect();
   const aliasOf = new Map(state.tables.map((t) => [t.id, t.alias]));
   const ungrouped = ungroupedColumns(state);
   const grouping = state.aggregates.length > 0 || state.groupBy.length > 0;
@@ -85,11 +88,26 @@ export function AggregatesSection({
                 }}
                 className="w-44"
               >
-                {AGGREGATE_FUNCTIONS.map((fn) => (
-                  <option key={fn} value={fn}>
-                    {FUNCTION_LABEL[fn] ?? fn}
-                  </option>
-                ))}
+                {AGGREGATE_FUNCTIONS.map((fn) => {
+                  const name = aggregateSqlName(fn, dialect.engine);
+                  const description = FUNCTION_DESCRIPTION[fn];
+                  const unsupported = aggregateUnsupported(
+                    dialect.engine,
+                    fn,
+                    dialect.serverVersion,
+                  );
+                  return (
+                    <option
+                      key={fn}
+                      value={fn}
+                      disabled={unsupported !== null && fn !== aggregate.fn}
+                      title={unsupported ?? undefined}
+                    >
+                      {description ? `${name} — ${description}` : name}
+                      {unsupported ? ' — not available on this server' : ''}
+                    </option>
+                  );
+                })}
               </Select>
               <OperandSelect
                 aria-label="Aggregate column"
@@ -204,7 +222,7 @@ export function AggregatesSection({
               {ungrouped.length === 1
                 ? 'A selected column is'
                 : `${ungrouped.length} selected columns are`}{' '}
-              not grouped. MySQL usually rejects that when aggregates are used.
+              not grouped. {dialect.label} usually rejects that when aggregates are used.
             </Hint>
             <Button size="xs" onClick={() => update(groupBySelectedColumns)}>
               Group by selected columns

@@ -33,6 +33,9 @@ import {
   type SelectCore,
   type SqlFeature,
   type SubquerySpec,
+  type QueryEngine,
+  type CastType,
+  featureRequirement,
 } from '@jarvis/shared';
 import { AppError } from '../errors/app-error.js';
 import { quoteIdentifier as q } from './identifiers.js';
@@ -101,8 +104,13 @@ const NUMERIC_AGGREGATES = new Set([
   'BIT_XOR',
 ]);
 
-function invalid(message: string): never {
+export function invalid(message: string): never {
   throw new AppError('VALIDATION_FAILED', message);
+}
+
+/** A feature the target engine has no faithful equivalent for (400, not a validation error). */
+export function unsupported(message: string): never {
+  throw new AppError('BAD_REQUEST', message);
 }
 
 const indent = (text: string, spaces: number) =>
@@ -111,13 +119,15 @@ const indent = (text: string, spaces: number) =>
     .map((line) => ' '.repeat(spaces) + line)
     .join('\n');
 
-interface Compiled {
+export interface Compiled {
   sql: string;
   /** Whether values compared with this expression should be sent as numbers. */
   numeric: boolean;
+  /** Lower-case SQL type when known (dialects that need explicit casts use it). */
+  type?: string;
 }
 
-interface SourceColumn {
+export interface SourceColumn {
   name: string;
   numeric: boolean;
   /** Lower-case MySQL type; unknown for computed columns of a WITH query. */
@@ -125,27 +135,32 @@ interface SourceColumn {
 }
 
 /** A table, view or WITH query in FROM/JOIN. */
-interface Source {
+export interface Source {
   /** What error messages call it. */
   label: string;
   columns: SourceColumn[];
 }
 
+/** A source as one query sees it, under the alias it was given. */
+interface ScopedSource extends Source {
+  alias: string;
+}
+
 /** The tables visible to one SELECT. Subqueries get a child scope. */
-interface Scope {
-  tables: Map<string, Source>;
+export interface Scope {
+  tables: Map<string, ScopedSource>;
   parent: Scope | null;
   /** Subquery nesting: 0 for the statement's own SELECTs. */
   depth: number;
 }
 
-interface OutputColumn extends SourceColumn {
+export interface OutputColumn extends SourceColumn {
   /** False for an unnamed aggregate, whose name MySQL derives from its text. */
   named: boolean;
 }
 
 /** Where an expression appears, which decides what it may contain. */
-interface ExprContext {
+export interface ExprContext {
   scope: Scope;
   /** Aggregates are allowed (SELECT, HAVING, ORDER BY). */
   aggregates: boolean;
@@ -155,21 +170,135 @@ interface ExprContext {
   outputs?: OutputColumn[];
 }
 
-interface CompiledCore {
+export interface CompiledCore {
   sql: string;
   outputs: OutputColumn[];
   scope: Scope;
 }
 
-class Compiler {
-  private readonly params: Scalar[] = [];
+/**
+ * The MySQL compiler. Engine differences (quoting, placeholders, function and operator
+ * spellings, casts, JSON) sit behind protected methods that a dialect subclass
+ * overrides (see pg-compiler.ts); validation and clause structure are shared.
+ */
+export class SqlCompiler {
+  protected readonly engine: QueryEngine = 'mysql';
+  protected readonly params: Scalar[] = [];
   /** WITH queries compiled so far, by name; later ones and the main query can read them. */
-  private readonly ctes = new Map<string, Source>();
+  protected readonly ctes = new Map<string, Source>();
 
   constructor(
-    private readonly schema: DatabaseSchema,
-    private readonly options: CompileOptions = {},
+    protected readonly schema: DatabaseSchema,
+    protected readonly options: CompileOptions = {},
   ) {}
+
+  // ── Dialect hooks (MySQL here) ──────────────────────────────────────────
+
+  protected q(name: string): string {
+    return q(name);
+  }
+
+  /** The alias written before a column: MySQL keeps the spelling the request used. */
+  protected aliasText(ref: ColumnRef, _source: ScopedSource): string {
+    return ref.table;
+  }
+
+  protected isNumericType(dataType: string): boolean {
+    return NUMERIC_TYPES.has(dataType);
+  }
+
+  protected isJsonSource(dataType: string): boolean {
+    return JSON_SOURCE_TYPES.has(dataType);
+  }
+
+  protected placeholder(_position: number): string {
+    return '?';
+  }
+
+  protected displayValue(value: Scalar): string {
+    return mysql.escape(value);
+  }
+
+  /** A literal in an expression. */
+  protected value(value: Scalar, numericHint: boolean): Compiled {
+    return { sql: this.bind(value, numericHint), numeric: typeof value === 'number' };
+  }
+
+  /** The output name of an unnamed aggregate, and the alias to write for it (if any). */
+  protected unnamedAggregate(
+    _agg: AggregateExpr,
+    compiled: Compiled,
+  ): { name: string; alias?: string } {
+    return { name: compiled.sql };
+  }
+
+  protected aggregateSql(agg: AggregateExpr, inner: Compiled | null): Compiled {
+    const distinct = agg.distinct ? 'DISTINCT ' : '';
+    // The separator pattern (no quotes, backslashes or NUL) makes this literal safe in any SQL mode.
+    const separator =
+      agg.fn === 'GROUP_CONCAT' && agg.separator !== undefined
+        ? ` SEPARATOR '${agg.separator}'`
+        : '';
+    return {
+      sql: `${agg.fn}(${distinct}${inner ? inner.sql : '*'}${separator})`,
+      numeric:
+        NUMERIC_AGGREGATES.has(agg.fn) || (agg.fn !== 'GROUP_CONCAT' && (inner?.numeric ?? false)),
+    };
+  }
+
+  protected functionCall(
+    e: Extract<Expr, { kind: 'function' }>,
+    ctx: ExprContext,
+    depth: number,
+  ): Compiled {
+    const info = SCALAR_FUNCTION_INFO[e.fn];
+    const args = e.args.map((arg, index) => {
+      if (index === info.formatArg) return this.dateFormat(arg);
+      return this.expr(arg, ctx, depth + 1, info.numericArgs?.includes(index) ?? false).sql;
+    });
+    return { sql: `${e.fn}(${args.join(', ')})`, numeric: info.numeric };
+  }
+
+  protected arithmeticSql(
+    op: Extract<Expr, { kind: 'arithmetic' }>['op'],
+    left: Compiled,
+    right: Compiled,
+  ): string {
+    return `(${left.sql} ${ARITHMETIC_SQL[op]} ${right.sql})`;
+  }
+
+  protected castSql(inner: Compiled, as: CastType, scale: number | undefined): string {
+    // Validated integer (0–30), so it can be written into the text.
+    const type = as === 'decimal' ? `DECIMAL(65, ${Math.trunc(scale ?? 2)})` : CAST_SQL[as];
+    return `CAST(${inner.sql} AS ${type})`;
+  }
+
+  protected jsonExtract(column: Compiled, path: string, unquote: boolean): string {
+    const extract = `JSON_EXTRACT(${column.sql}, ${this.bind(path, false)})`;
+    return unquote ? `JSON_UNQUOTE(${extract})` : extract;
+  }
+
+  /** LIKE / NOT LIKE / REGEXP with the user's own pattern. */
+  protected patternSql(left: Compiled, operator: Condition['operator'], value: Scalar): string {
+    return `${left.sql} ${OPERATOR_SQL[operator]} ${this.bind(value, false)}`;
+  }
+
+  /** The LIKE keyword for literal text matching, and the text form of the left side. */
+  protected likeMatch(left: Compiled, not: boolean, pattern: string): string {
+    return `${left.sql} ${not ? 'NOT ' : ''}LIKE ${this.bind(pattern, false)} ESCAPE '!'`;
+  }
+
+  protected jsonContainsSql(left: Compiled, candidate: string, path: string | undefined): string {
+    const at = path !== undefined ? `, ${this.bind(path, false)}` : '';
+    return `JSON_CONTAINS(${left.sql}, ${this.bind(candidate, false)}${at})`;
+  }
+
+  /** An ORDER BY reference to an output column. */
+  protected outputRef(output: OutputColumn, _position: number): string {
+    return this.q(output.name);
+  }
+
+  // ── Shared compilation ─────────────────────────────────────────────────
 
   compile(spec: QuerySpec): CompiledQuery {
     const lines: string[] = [];
@@ -198,7 +327,7 @@ class Compiler {
           seen.add(column.name.toLowerCase());
         }
         this.ctes.set(key, { label: cte.name, columns: core.outputs });
-        return `${index === 0 ? 'WITH ' : ''}${q(cte.name)} AS (\n${indent(core.sql, 2)}\n)`;
+        return `${index === 0 ? 'WITH ' : ''}${this.q(cte.name)} AS (\n${indent(core.sql, 2)}\n)`;
       });
       lines.push(definitions.join(',\n'));
     }
@@ -244,32 +373,32 @@ class Compiler {
     const params: Scalar[] = [];
     const sql = template.replace(PLACEHOLDER, (_, index: string) => {
       params.push(this.params[Number(index)]!);
-      return '?';
+      return this.placeholder(params.length);
     });
     return {
       sql,
       params,
       displaySql: template.replace(PLACEHOLDER, (_, index: string) =>
-        mysql.escape(this.params[Number(index)]),
+        this.displayValue(this.params[Number(index)]!),
       ),
     };
   }
 
-  private rootScope(): Scope {
+  protected rootScope(): Scope {
     return { tables: new Map(), parent: null, depth: 0 };
   }
 
-  private requireFeature(feature: SqlFeature): void {
+  protected requireFeature(feature: SqlFeature): void {
     const version = this.options.serverVersion;
-    if (serverSupports(version, feature) === false) {
+    if (serverSupports(version, feature, this.engine) === false) {
       invalid(
-        `${SQL_FEATURE_LABEL[feature]} need MySQL 8.0 or later (or MariaDB 10.2 or later); this server runs ${version}.`,
+        `${SQL_FEATURE_LABEL[feature]} need ${featureRequirement(this.engine)}; this server runs ${version}.`,
       );
     }
   }
 
   /** One SELECT … FROM … [WHERE] [GROUP BY] [HAVING], without ORDER BY or LIMIT. */
-  private core(
+  protected core(
     core: SelectCore,
     scope: Scope,
     extra: {
@@ -318,7 +447,14 @@ class Compiler {
           name = item.alias ?? item.column.column;
         } else if (item.kind === 'aggregate') {
           compiled = this.aggregate(scope, item.aggregate);
-          name = item.alias ?? compiled.sql;
+          if (item.alias === undefined) {
+            const unnamed = this.unnamedAggregate(item.aggregate, compiled);
+            name = unnamed.name;
+            if (unnamed.alias !== undefined) {
+              outputs.push({ name, numeric: compiled.numeric, named: false });
+              return `${compiled.sql} AS ${this.q(unnamed.alias)}`;
+            }
+          } else name = item.alias;
         } else {
           compiled = this.expr(item.expr, selectCtx, 0);
           name = item.alias;
@@ -328,7 +464,7 @@ class Compiler {
           numeric: compiled.numeric,
           named: item.alias !== undefined || item.kind === 'column',
         });
-        return item.alias ? `${compiled.sql} AS ${q(item.alias)}` : compiled.sql;
+        return item.alias ? `${compiled.sql} AS ${this.q(item.alias)}` : compiled.sql;
       });
     }
     lines.push(core.distinct ? 'SELECT DISTINCT' : 'SELECT');
@@ -360,7 +496,7 @@ class Compiler {
   }
 
   /** Validates a table (or WITH query) and alias, and returns its FROM/JOIN fragment. */
-  private registerTable(scope: Scope, name: string, alias: string): string {
+  protected registerTable(scope: Scope, name: string, alias: string): string {
     // MySQL table aliases are case-insensitive on some platforms; treat them so everywhere.
     const key = alias.toLowerCase();
     if (scope.tables.has(key)) invalid(`The alias "${alias}" is used more than once`);
@@ -374,52 +510,44 @@ class Compiler {
 
     const cte = this.ctes.get(name.toLowerCase());
     if (cte) {
-      scope.tables.set(key, cte);
-      return alias === cte.label ? q(cte.label) : `${q(cte.label)} AS ${q(alias)}`;
+      scope.tables.set(key, { ...cte, alias });
+      return alias === cte.label ? this.q(cte.label) : `${this.q(cte.label)} AS ${this.q(alias)}`;
     }
     const table = this.schema.tables.find((t) => t.name === name);
     if (!table) invalid(`Table "${name}" does not exist in ${this.schema.database}`);
     scope.tables.set(key, {
       label: table.name,
+      alias,
       columns: table.columns.map((c) => ({
         name: c.name,
-        numeric: NUMERIC_TYPES.has(c.dataType.toLowerCase()),
+        numeric: this.isNumericType(c.dataType.toLowerCase()),
         dataType: c.dataType.toLowerCase(),
       })),
     });
-    const qualified = `${q(this.schema.database)}.${q(table.name)}`;
-    return alias === table.name ? qualified : `${qualified} AS ${q(alias)}`;
+    const qualified = `${this.q(this.schema.database)}.${this.q(table.name)}`;
+    return alias === table.name ? qualified : `${qualified} AS ${this.q(alias)}`;
   }
 
   /** Resolves a column of a table in this scope (not an outer one). */
-  private column(scope: Scope, ref: ColumnRef): Compiled & { dataType?: string } {
+  protected column(scope: Scope, ref: ColumnRef): Compiled & { dataType?: string } {
     const source = scope.tables.get(ref.table.toLowerCase());
     if (!source) invalid(`"${ref.table}" is not a table in this query`);
     const info = source.columns.find((c) => c.name === ref.column);
     if (!info) invalid(`Column "${ref.column}" does not exist in ${source.label}`);
     return {
-      sql: `${q(ref.table)}.${q(info.name)}`,
+      sql: `${this.q(this.aliasText(ref, source))}.${this.q(info.name)}`,
       numeric: info.numeric,
       dataType: info.dataType,
+      type: info.dataType,
     };
   }
 
-  private aggregate(scope: Scope, agg: AggregateExpr): Compiled {
+  protected aggregate(scope: Scope, agg: AggregateExpr): Compiled {
     const inner = agg.column ? this.column(scope, agg.column) : null;
-    const distinct = agg.distinct ? 'DISTINCT ' : '';
-    // The separator pattern (no quotes, backslashes or NUL) makes this literal safe in any SQL mode.
-    const separator =
-      agg.fn === 'GROUP_CONCAT' && agg.separator !== undefined
-        ? ` SEPARATOR '${agg.separator}'`
-        : '';
-    return {
-      sql: `${agg.fn}(${distinct}${inner ? inner.sql : '*'}${separator})`,
-      numeric:
-        NUMERIC_AGGREGATES.has(agg.fn) || (agg.fn !== 'GROUP_CONCAT' && (inner?.numeric ?? false)),
-    };
+    return this.aggregateSql(agg, inner);
   }
 
-  private operand(operand: Operand, ctx: ExprContext, clause: string): Compiled {
+  protected operand(operand: Operand, ctx: ExprContext, clause: string): Compiled {
     switch (operand.kind) {
       case 'column':
         return this.column(ctx.scope, operand.column);
@@ -434,13 +562,16 @@ class Compiler {
         );
         if (!ctx.outputs) invalid(`Output columns can only be named in ORDER BY, not ${clause}`);
         if (!output) invalid(`"${operand.name}" is not an output column of the query`);
-        return { sql: q(output.name), numeric: output.numeric };
+        return {
+          sql: this.outputRef(output, ctx.outputs.indexOf(output) + 1),
+          numeric: output.numeric,
+        };
       }
     }
   }
 
   /** Compiles a computed expression. `numericHint` binds numeric-looking values as numbers. */
-  private expr(e: Expr, ctx: ExprContext, depth: number, numericHint = false): Compiled {
+  protected expr(e: Expr, ctx: ExprContext, depth: number, numericHint = false): Compiled {
     if (depth > QUERY_MAX_EXPRESSION_DEPTH) invalid('Expressions are nested too deeply');
     const sub = (x: Expr, hint = false, inner: ExprContext = ctx) =>
       this.expr(x, inner, depth + 1, hint);
@@ -449,7 +580,7 @@ class Compiler {
       case 'column':
         return this.column(ctx.scope, e.column);
       case 'value':
-        return { sql: this.bind(e.value, numericHint), numeric: typeof e.value === 'number' };
+        return this.value(e.value, numericHint);
       case 'aggregate':
         if (!ctx.aggregates) invalid('Aggregates cannot be used in WHERE; use HAVING');
         return this.aggregate(ctx.scope, e.aggregate);
@@ -462,37 +593,37 @@ class Compiler {
               : `${info.minArgs} to ${info.maxArgs}`;
           invalid(`${e.fn} takes ${range} argument${info.maxArgs === 1 ? '' : 's'}`);
         }
-        const args = e.args.map((arg, index) => {
-          if (index === info.formatArg) return this.dateFormat(arg);
-          return sub(arg, info.numericArgs?.includes(index) ?? false).sql;
-        });
-        return { sql: `${e.fn}(${args.join(', ')})`, numeric: info.numeric };
+        return this.functionCall(e, ctx, depth);
       }
       case 'arithmetic': {
         const left = sub(e.left, true);
         const right = sub(e.right, true);
-        return { sql: `(${left.sql} ${ARITHMETIC_SQL[e.op]} ${right.sql})`, numeric: true };
+        return { sql: this.arithmeticSql(e.op, left, right), numeric: true };
       }
       case 'cast': {
         const inner = sub(e.expr);
-        // Validated integer (0–30), so it can be written into the text.
-        const type =
-          e.as === 'decimal' ? `DECIMAL(65, ${Math.trunc(e.scale ?? 2)})` : CAST_SQL[e.as];
         return {
-          sql: `CAST(${inner.sql} AS ${type})`,
+          sql: this.castSql(inner, e.as, e.scale),
           numeric: e.as === 'signed' || e.as === 'unsigned' || e.as === 'decimal',
         };
       }
       case 'case': {
         const thens: Compiled[] = [];
+        const result = (x: Expr) =>
+          this.caseResult(
+            x,
+            [...e.branches.map((b) => b.then), ...(e.else ? [e.else] : [])],
+            ctx,
+            depth,
+          );
         const branches = e.branches.map((branch) => {
           const when = this.group(branch.when, ctx, 0);
           if (!when) invalid('Each WHEN of a CASE needs at least one condition');
-          const then = sub(branch.then);
+          const then = result(branch.then);
           thens.push(then);
           return `WHEN ${when} THEN ${then.sql}`;
         });
-        const otherwise = e.else ? sub(e.else) : null;
+        const otherwise = e.else ? result(e.else) : null;
         if (otherwise) thens.push(otherwise);
         return {
           sql: `CASE ${branches.join(' ')}${otherwise ? ` ELSE ${otherwise.sql}` : ''} END`,
@@ -501,11 +632,10 @@ class Compiler {
       }
       case 'json': {
         const column = this.column(ctx.scope, e.column);
-        if (column.dataType !== undefined && !JSON_SOURCE_TYPES.has(column.dataType)) {
+        if (column.dataType !== undefined && !this.isJsonSource(column.dataType)) {
           invalid(`${e.column.table}.${e.column.column} is not a JSON or text column`);
         }
-        const extract = `JSON_EXTRACT(${column.sql}, ${this.bind(e.path, false)})`;
-        return { sql: e.unquote ? `JSON_UNQUOTE(${extract})` : extract, numeric: false };
+        return { sql: this.jsonExtract(column, e.path, e.unquote), numeric: false };
       }
       case 'window': {
         if (!ctx.windows) {
@@ -552,8 +682,13 @@ class Compiler {
     }
   }
 
+  /** One result of a CASE; `_all` is every THEN/ELSE result (dialects type values by them). */
+  protected caseResult(x: Expr, _all: Expr[], ctx: ExprContext, depth: number): Compiled {
+    return this.expr(x, ctx, depth + 1);
+  }
+
   /** DATE_FORMAT's format: a value from the restricted pattern, still sent as a parameter. */
-  private dateFormat(arg: Expr): string {
+  protected dateFormat(arg: Expr): string {
     if (
       arg.kind !== 'value' ||
       typeof arg.value !== 'string' ||
@@ -571,18 +706,22 @@ class Compiler {
    * values that would lose precision as a JS number stay as text and MySQL
    * converts them.
    */
-  private bind(value: Scalar, numeric: boolean): string {
-    let bound = value;
-    if (numeric && typeof value === 'string' && NUMERIC_LITERAL.test(value.trim())) {
-      const n = Number(value);
-      if (Number.isFinite(n) && String(n) === value.trim()) bound = n;
-    }
-    this.params.push(bound);
+  protected bind(value: Scalar, numeric: boolean): string {
+    this.params.push(this.coerce(value, numeric));
     return `\u0000${this.params.length - 1}\u0000`;
   }
 
+  /** The value as it will be bound: numeric-looking text becomes a number when `numeric`. */
+  protected coerce(value: Scalar, numeric: boolean): Scalar {
+    if (numeric && typeof value === 'string' && NUMERIC_LITERAL.test(value.trim())) {
+      const n = Number(value);
+      if (Number.isFinite(n) && String(n) === value.trim()) return n;
+    }
+    return value;
+  }
+
   /** A nested SELECT for IN / EXISTS, in parentheses, laid out over several lines. */
-  private subquery(sub: SubquerySpec, ctx: ExprContext, selectOne: boolean): CompiledCore {
+  protected subquery(sub: SubquerySpec, ctx: ExprContext, selectOne: boolean): CompiledCore {
     const depth = ctx.scope.depth + 1;
     if (depth > QUERY_MAX_SUBQUERY_DEPTH) invalid('Subqueries are nested too deeply');
     const scope: Scope = { tables: new Map(), parent: ctx.scope, depth };
@@ -598,11 +737,11 @@ class Compiler {
     });
   }
 
-  private wrap(core: CompiledCore): string {
+  protected wrap(core: CompiledCore): string {
     return `(\n${indent(core.sql, 4)}\n  )`;
   }
 
-  private condition(c: Condition, ctx: ExprContext): string {
+  protected condition(c: Condition, ctx: ExprContext): string {
     const left = this.operand(c.left, ctx, ctx.aggregates ? 'HAVING' : 'WHERE');
     const op = OPERATOR_SQL[c.operator];
 
@@ -629,19 +768,21 @@ class Compiler {
       if (!isComparisonOperator(c.operator)) invalid(`${op} needs a value, not a column`);
       return `${left.sql} ${op} ${this.column(ctx.scope, c.right.column).sql}`;
     }
-    if (isTextMatchOperator(c.operator)) return this.textMatch(left.sql, c.operator, c.right.value);
+    if (isTextMatchOperator(c.operator)) return this.textMatch(left, c.operator, c.right.value);
+    if (c.operator === 'like' || c.operator === 'notLike' || c.operator === 'regexp') {
+      return this.patternSql(left, c.operator, c.right.value);
+    }
     // Patterns are always text, even against numeric columns.
     return `${left.sql} ${op} ${this.bind(c.right.value, left.numeric && isComparisonOperator(c.operator))}`;
   }
 
-  private exists(c: ExistsCondition, ctx: ExprContext): string {
+  protected exists(c: ExistsCondition, ctx: ExprContext): string {
     return `${c.not ? 'NOT EXISTS' : 'EXISTS'} ${this.wrap(this.subquery(c.subquery, ctx, true))}`;
   }
 
-  private jsonContains(c: JsonContainsCondition, ctx: ExprContext): string {
+  protected jsonContains(c: JsonContainsCondition, ctx: ExprContext): string {
     const left = this.operand(c.left, ctx, 'WHERE');
-    const path = c.path !== undefined ? `, ${this.bind(c.path, false)}` : '';
-    const call = `JSON_CONTAINS(${left.sql}, ${this.bind(c.candidate, false)}${path})`;
+    const call = this.jsonContainsSql(left, c.candidate, c.path);
     return c.not ? `NOT ${call}` : call;
   }
 
@@ -650,7 +791,7 @@ class Compiler {
    * escape character because, unlike a backslash, its meaning does not depend on the
    * NO_BACKSLASH_ESCAPES SQL mode. The pattern is a bound parameter like any value.
    */
-  private textMatch(left: string, operator: Condition['operator'], value: Scalar): string {
+  protected textMatch(left: Compiled, operator: Condition['operator'], value: Scalar): string {
     const literal = String(value).replace(/[!%_]/g, (ch) => `!${ch}`);
     const pattern =
       operator === 'startsWith'
@@ -658,12 +799,11 @@ class Compiler {
         : operator === 'endsWith'
           ? `%${literal}`
           : `%${literal}%`;
-    const not = operator === 'notContains' ? 'NOT ' : '';
-    return `${left} ${not}LIKE ${this.bind(pattern, false)} ESCAPE '!'`;
+    return this.likeMatch(left, operator === 'notContains', pattern);
   }
 
   /** Renders a condition group, or null when it contains no conditions. */
-  private group(
+  protected group(
     group: ConditionGroup,
     ctx: ExprContext,
     depth: number,
@@ -716,5 +856,5 @@ export function compileQuery(
   if (options.limit !== undefined && (!Number.isSafeInteger(options.limit) || options.limit < 1)) {
     throw new AppError('VALIDATION_FAILED', 'Invalid row limit');
   }
-  return new Compiler(schema, options).compile(spec);
+  return new SqlCompiler(schema, options).compile(spec);
 }

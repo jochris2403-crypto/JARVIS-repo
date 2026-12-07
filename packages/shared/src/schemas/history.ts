@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DATABASE_ENGINES } from '../constants/engines.js';
 
 /*
  * Query history: one entry per query run from the Query Builder (visual or SQL mode).
@@ -63,9 +64,16 @@ export const historyRecordInputSchema = z.strictObject({
 export type HistoryRecordInput = z.input<typeof historyRecordInputSchema>;
 export type HistoryRecord = z.output<typeof historyRecordInputSchema>;
 
+/**
+ * The engine the query was written for, stamped by the server from its connection.
+ * Absent on entries recorded before engines were tracked.
+ */
+export const queryEngineFieldSchema = z.enum(DATABASE_ENGINES).optional();
+
 export const historyEntrySchema = z.object({
   id: z.uuid(),
   connectionId: z.string(),
+  engine: queryEngineFieldSchema,
   database: z.string(),
   mode: queryModeSchema,
   sql: z.string(),

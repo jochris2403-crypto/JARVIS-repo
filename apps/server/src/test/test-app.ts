@@ -65,7 +65,11 @@ export function createTestApp(
     historyService: services.historyService,
     savedQueryService: services.savedQueryService,
     overviewService: services.overviewService,
+    cassandraBrowseService: services.cassandraBrowseService,
+    elasticBrowseService: services.elasticBrowseService,
     gitService: services.gitService,
+    homerService: services.homerService,
+    karenService: services.karenService,
     rowChangesService: services.rowChangesService,
     terminalService: options.terminalService,
     copilotService: options.copilotService,
@@ -77,6 +81,8 @@ export function createTestApp(
     dataDir,
     cleanup: async () => {
       await services.connectionManager.closeAll();
+      await services.homerService.close();
+      await services.karenService.close();
       fs.rmSync(dataDir, { recursive: true, force: true });
     },
   };
@@ -103,5 +109,38 @@ export function testMysql(): TestMysql | null {
     user: env.JARVIS_TEST_MYSQL_USER,
     password: env.JARVIS_TEST_MYSQL_PASSWORD ?? '',
     database: env.JARVIS_TEST_MYSQL_DATABASE ?? 'jarvis_demo',
+  };
+}
+
+export interface TestEngineServer {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+}
+
+/** The dev PostgreSQL from `npm run pg:init` (see .env.test), or null to skip. */
+export function testPostgres(): (TestEngineServer & { database: string }) | null {
+  const env = process.env;
+  if (!env.JARVIS_TEST_PG_HOST || !env.JARVIS_TEST_PG_USER) return null;
+  return {
+    host: env.JARVIS_TEST_PG_HOST,
+    port: Number(env.JARVIS_TEST_PG_PORT ?? 5432),
+    user: env.JARVIS_TEST_PG_USER,
+    password: env.JARVIS_TEST_PG_PASSWORD ?? '',
+    database: env.JARVIS_TEST_PG_DATABASE ?? 'stark_demo',
+  };
+}
+
+/** The dev Cassandra from `npm run cassandra:init` (see .env.test), or null to skip. */
+export function testCassandra(): (TestEngineServer & { dataCenter: string }) | null {
+  const env = process.env;
+  if (!env.JARVIS_TEST_CASSANDRA_HOST) return null;
+  return {
+    host: env.JARVIS_TEST_CASSANDRA_HOST,
+    port: Number(env.JARVIS_TEST_CASSANDRA_PORT ?? 9042),
+    user: env.JARVIS_TEST_CASSANDRA_USER ?? '',
+    password: env.JARVIS_TEST_CASSANDRA_PASSWORD ?? '',
+    dataCenter: env.JARVIS_TEST_CASSANDRA_DC ?? 'datacenter1',
   };
 }

@@ -5,29 +5,32 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { ChatAccount } from './chat/chat-account';
+import { agentReady } from './chat/chat-status';
 import { useChatStore } from './chat/chat-store';
 import { CopilotAccount } from './copilot/copilot-account';
 import { useCopilotStore } from './copilot/copilot-store';
 
 /**
- * The accounts F.R.I.D.A.Y. signs in to, as in VS Code's Accounts menu: Claude
- * (an Anthropic API key) and GitHub Copilot (GitHub's device sign-in).
+ * The accounts F.R.I.D.A.Y. uses, as in VS Code's Accounts menu: the chat's coding agent
+ * CLI (Claude Code or Copilot CLI, signed in on their own) and GitHub Copilot's inline
+ * suggestions (GitHub's device sign-in).
  */
 export function AccountsMenu() {
   const chat = useChatStore((s) => s.status);
+  const agent = useChatStore((s) => s.agent);
   const copilot = useCopilotStore((s) => s.status);
   const setCopilot = useCopilotStore((s) => s.setStatus);
   useEffect(() => {
     if (!copilot) void copilotStatus(true).then(setCopilot, () => {});
   }, [copilot, setCopilot]);
   const copilotOk = copilot?.auth === 'OK' || copilot?.auth === 'MaybeOK';
-  const claudeOk = !!chat?.account.connected;
+  const claudeOk = agentReady(chat?.agents.find((a) => a.id === agent));
   // A dot when something can still be connected.
   const todo =
     (chat?.available && !claudeOk) || (copilot?.available && copilot.installed && !copilotOk);
   return (
     <Popover>
-      <Tooltip content="Accounts: Claude and GitHub Copilot">
+      <Tooltip content="Accounts: the chat's coding agent and GitHub Copilot">
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -46,7 +49,7 @@ export function AccountsMenu() {
       <PopoverContent className="w-96 p-0">
         <section className="flex flex-col gap-2 border-b border-border p-3">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-fg">
-            Claude
+            Coding agent
             <span className="font-normal text-fg-subtle">· chat panel</span>
           </h3>
           <ChatAccount compact />

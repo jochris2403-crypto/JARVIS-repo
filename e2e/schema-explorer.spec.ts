@@ -21,15 +21,17 @@ test.describe('schema explorer', () => {
     await expect(columns.getByRole('row', { name: /line_total/ })).toContainText(
       'STORED GENERATED',
     );
-    await expect(columns.getByRole('row', { name: /item_id/ })).toContainText('PK');
+    await expect(
+      columns.getByRole('row', { name: /item_id/ }).getByLabel('Primary key'),
+    ).toBeVisible();
 
-    const constraintsTab = page.getByRole('tab', { name: /Constraints/ });
-    await constraintsTab.click();
-    await expect(constraintsTab).toHaveAttribute('aria-selected', 'true');
-    const constraints = page.getByRole('table', { name: 'Constraints' });
-    await expect(constraints).toContainText('chk_item_quantity');
-    await expect(constraints).toContainText('fk_item_order');
-    await expect(page).toHaveURL(/tab=constraints/);
+    const foreignKeysTab = page.getByRole('tab', { name: /Foreign keys/ });
+    await foreignKeysTab.click();
+    await expect(foreignKeysTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('table', { name: 'Foreign keys' })).toContainText('fk_item_order');
+    await expect(page).toHaveURL(/tab=foreign-keys/);
+    await page.getByRole('tab', { name: /Checks/ }).click();
+    await expect(page.getByRole('table', { name: 'Checks' })).toContainText('chk_item_quantity');
 
     await page.getByRole('tab', { name: /Definition/ }).click();
     await expect(page.getByLabel('Definition of OrderItems')).toContainText(
@@ -89,7 +91,7 @@ test.describe('schema explorer', () => {
     await expect(page.getByRole('main')).toContainText('after insert on');
   });
 
-  test('right-click actions open the table in the Relationship Designer', async ({ page }) => {
+  test('right-click actions open the table in the Holomap', async ({ page }) => {
     await connectToDemoDatabase(page, 'Context');
     await page.goto('/schema');
     await workspaceTree(page)
@@ -97,13 +99,10 @@ test.describe('schema explorer', () => {
       .click({
         button: 'right',
       });
-    await page.getByRole('menuitem', { name: 'Show in Relationship Designer' }).click();
+    await page.getByRole('menuitem', { name: 'Show in Holomap' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Holomap' })).toBeVisible();
     await expect(
-      page.getByRole('heading', { level: 1, name: 'Relationship Designer' }),
-    ).toBeVisible();
-    // Selected (details panel) after the designer's own initial layout.
-    await expect(
-      page.getByRole('complementary', { name: 'Selection details' }).getByRole('heading', {
+      page.getByRole('complementary', { name: 'Relations' }).getByRole('heading', {
         name: 'ContactPhones',
       }),
     ).toBeVisible();
@@ -126,6 +125,6 @@ test.describe('schema explorer', () => {
     await page.goto('/schema?object=table%3ANoSuchTable');
     await expect(page.getByText('Table not found')).toBeVisible();
     await page.getByRole('button', { name: 'Show database' }).click();
-    await expect(page.getByRole('table', { name: 'Tables and views' })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Objects' })).toBeVisible();
   });
 });

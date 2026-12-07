@@ -8,7 +8,8 @@ import { errorCode, errorMessage } from '@/lib/errors';
 import { uuid } from '@/lib/uuid';
 import { useConnectionStore } from './connection-store';
 
-export type QueryMode = 'visual' | 'sql';
+/** The Workshop's modes: browse a table, build a query visually, or type SQL/CQL. */
+export type QueryMode = 'browse' | 'visual' | 'sql';
 
 export type SqlRunState =
   | { status: 'idle' }
@@ -37,7 +38,7 @@ export interface PendingWrite {
 }
 
 interface SqlState {
-  /** Query Builder mode: visual steps or typed SQL. */
+  /** Workshop mode: browse a table, visual query steps, or typed SQL. */
   mode: QueryMode;
   /** The editor's text (kept across reloads). */
   text: string;
@@ -134,7 +135,7 @@ export const useSqlStore = create<SqlState>()(
       };
 
       return {
-        mode: 'visual',
+        mode: 'browse',
         text: '',
         run: { status: 'idle' },
         pendingWrite: null,

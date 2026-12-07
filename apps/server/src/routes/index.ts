@@ -21,20 +21,32 @@ import { createAuthRouter, requireSession } from './auth.routes.js';
 import type { HistoryService } from '../services/history.service.js';
 import type { SavedQueryService } from '../services/saved-query.service.js';
 import type { OverviewService } from '../services/overview.service.js';
+import type { CassandraBrowseService } from '../services/cassandra-browse.service.js';
+import { cassandraBrowseRequestSchema, elasticBrowseRequestSchema } from '@jarvis/shared';
+import type { ElasticBrowseService } from '../services/elastic-browse.service.js';
+import { z } from 'zod';
+import { parseInput } from '../middleware/validate.js';
 import { createHistoryController } from '../controllers/history.controller.js';
 import { createSavedQueryController } from '../controllers/saved-query.controller.js';
 import { createOverviewController } from '../controllers/overview.controller.js';
 import { createConnectionsRouter } from './connections.routes.js';
 import { createGitRouter } from './git.routes.js';
 import type { GitService } from '../services/git.service.js';
+import type { HomerService } from '../homer/homer.service.js';
+import { createHomerRouter } from '../homer/homer.routes.js';
+import type { KarenService } from '../karen/karen.service.js';
+import { createKarenRouter } from '../karen/karen.routes.js';
 import type { TerminalService } from '../services/terminal.service.js';
 import { createTerminalRouter } from './terminal.routes.js';
 import { createIdeRouter } from './ide.routes.js';
+import { createFridayGitRouter } from '../ide/friday-git.routes.js';
 import { createCopilotRouter } from './copilot.routes.js';
 import { createChatRouter } from './chat.routes.js';
 import type { ChatService } from '../chat/chat.service.js';
 import type { CopilotService } from '../copilot/copilot.service.js';
 import type { ClaudeIdeBridge } from '../ide/claude-ide.js';
+import type { ZohoService } from '../zoho/zoho.service.js';
+import { createZohoRouter } from '../zoho/zoho.routes.js';
 
 export interface ApiRouterDeps {
   version: string;
@@ -49,8 +61,14 @@ export interface ApiRouterDeps {
   historyService: HistoryService;
   savedQueryService: SavedQueryService;
   overviewService: OverviewService;
+  cassandraBrowseService?: CassandraBrowseService;
+  elasticBrowseService: ElasticBrowseService;
   rowChangesService: RowChangesService;
   gitService: GitService;
+  /** H.O.M.E.R. (Redis); absent in tests that do not need it. */
+  homerService?: HomerService;
+  /** K.A.R.E.N. (API playground); absent in tests that do not need it. */
+  karenService?: KarenService;
   /** F.R.I.D.A.Y.'s terminal; absent in tests that do not need it. */
   terminalService?: TerminalService;
   /** The Claude Code bridge; absent when the terminal is off. */
@@ -59,6 +77,8 @@ export interface ApiRouterDeps {
   copilotService?: CopilotService;
   /** Claude chat; absent when the terminal is off (same exposure rule). */
   chatService?: ChatService;
+  /** F.R.I.D.A.Y.: Zoho Services; absent when the terminal is off (it runs commands). */
+  zohoService?: ZohoService;
   /** Present when a login is required. */
   auth?: SessionAuth;
   loginThrottle: LoginThrottle;
@@ -76,6 +96,12 @@ export function createApiRouter(deps: ApiRouterDeps): Router {
   router.use('/connections', createConnectionsRouter(deps.connectionService));
   // E.D.I.T.H.: Git repositories on the server machine.
   router.use('/git', createGitRouter(deps.gitService));
+  // F.R.I.D.A.Y.'s editor: a file at a revision (git gutter, Compare) and blame.
+  router.use('/friday', createFridayGitRouter(deps.gitService));
+  // H.O.M.E.R.: Redis servers.
+  if (deps.homerService) router.use('/homer', createHomerRouter(deps.homerService));
+  // K.A.R.E.N.: the API playground (sends HTTP requests from the server).
+  if (deps.karenService) router.use('/karen', createKarenRouter(deps.karenService));
   // F.R.I.D.A.Y.: shells on the server machine (their I/O is a WebSocket, see terminal-socket).
   router.use('/terminal', createTerminalRouter(deps.terminalService, deps.gitService));
   // F.R.I.D.A.Y.: Claude Code's IDE link (its traffic is a WebSocket, see ide-socket).
@@ -84,6 +110,8 @@ export function createApiRouter(deps: ApiRouterDeps): Router {
   router.use('/copilot', createCopilotRouter(deps.copilotService, deps.gitService));
   // F.R.I.D.A.Y.: the Claude chat panel (its conversation is a WebSocket, see chat-socket).
   router.use('/chat', createChatRouter(deps.chatService));
+  // F.R.I.D.A.Y.: Zoho Services (its views and dialogs are a WebSocket, see zoho-socket).
+  router.use('/zoho', createZohoRouter(deps.zohoService));
 
   const query = createQueryController(deps.queryService);
   router.post('/connections/:id/databases/:database/query/compile', query.compile);
@@ -98,6 +126,31 @@ export function createApiRouter(deps: ApiRouterDeps): Router {
   const objects = createSchemaObjectController(deps.schemaObjectService);
   router.get('/connections/:id/databases/:database/objects/:kind/:name/ddl', objects.ddl);
   router.post('/connections/:id/databases/:database/tables/:table/count', objects.count);
+  // Cassandra's Data Explorer: forward paging through a table (or one partition).
+  router.post('/connections/:id/databases/:database/cassandra/browse', async (req, res) => {
+    const service = deps.cassandraBrowseService;
+    if (!service) throw new Error('Cassandra browsing is not configured');
+    const result = await service.browse(
+      parseInput(z.uuid(), req.params.id),
+      parseInput(z.string().min(1).max(256), req.params.database),
+      parseInput(cassandraBrowseRequestSchema, req.body),
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result);
+  });
+
+  // Elasticsearch's Discover: one page of an index, searched, sorted and paged.
+  router.post('/connections/:id/databases/:database/elastic/browse', async (req, res) => {
+    const service = deps.elasticBrowseService;
+    if (!service) throw new Error('Elasticsearch browsing is not configured');
+    const result = await service.browse(
+      parseInput(z.uuid(), req.params.id),
+      parseInput(z.string().min(1).max(256), req.params.database),
+      parseInput(elasticBrowseRequestSchema, req.body),
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result);
+  });
 
   const exports = createExportController(deps.exportService);
   router.post('/connections/:id/databases/:database/exports', exports.prepare);
@@ -137,6 +190,12 @@ export function createApiRouter(deps: ApiRouterDeps): Router {
   const manage = createManageController(deps.manageService);
   router.get('/connections/:id/manage/databases', manage.databases);
   router.get('/connections/:id/manage/charsets', manage.charsets);
+  // Cassandra: keyspaces and the objects of one (the DDL itself goes through preview/apply).
+  router.get('/connections/:id/manage/keyspaces', manage.keyspaces);
+  router.get('/connections/:id/manage/keyspaces/:keyspace/objects', manage.keyspaceObjects);
+  // PostgreSQL: schemas and the objects of one (the DDL itself goes through preview/apply).
+  router.get('/connections/:id/manage/schemas', manage.pgSchemas);
+  router.get('/connections/:id/manage/schemas/:schema/objects', manage.pgSchemaObjects);
   router.post('/connections/:id/manage/preview', manage.preview);
   router.post('/connections/:id/manage/apply', manage.apply);
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DATABASE_ENGINES } from '../constants/engines.js';
 
 export const CONNECT_TIMEOUT_MIN_MS = 1_000;
 export const CONNECT_TIMEOUT_MAX_MS = 120_000;
@@ -16,12 +17,20 @@ export type SslConfig = z.infer<typeof sslConfigSchema>;
 
 /** Connection settings that are safe to send back to the browser. */
 const connectionSettingsShape = {
+  /** Connections saved before engines existed are MySQL. */
+  engine: z.enum(DATABASE_ENGINES).default('mysql'),
   name: z.string().trim().min(1, 'Name is required').max(80),
+  /** Cassandra: one or more contact points, comma-separated. */
   host: z.string().trim().min(1, 'Host is required').max(255),
   port: z.number().int().min(1).max(65_535),
   user: z.string().min(1, 'Username is required').max(128),
-  /** Default database to open after connecting. */
+  /**
+   * MySQL: the database to open after connecting. PostgreSQL: the database to connect to
+   * (its schemas are what the app lists). Cassandra: the keyspace to open.
+   */
   database: z.string().trim().min(1).max(64).optional(),
+  /** Cassandra: the data centre the driver treats as local (e.g. `datacenter1`). */
+  localDataCenter: z.string().trim().min(1).max(100).optional(),
   ssl: sslConfigSchema,
   connectTimeoutMs: z.number().int().min(CONNECT_TIMEOUT_MIN_MS).max(CONNECT_TIMEOUT_MAX_MS),
   /** When true, JARVIS refuses every write operation on this connection. */
@@ -75,7 +84,7 @@ export const connectionListResponseSchema = z.object({
 export const connectionTestResultSchema = z.object({
   ok: z.literal(true),
   serverVersion: z.string(),
-  /** The account MySQL authenticated, e.g. `app@localhost`. */
+  /** The account the server authenticated, e.g. `app@localhost` (MySQL) or `stark` (others). */
   authenticatedAs: z.string(),
   latencyMs: z.number().nonnegative(),
 });

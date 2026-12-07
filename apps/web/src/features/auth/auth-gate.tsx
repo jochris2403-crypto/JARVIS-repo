@@ -10,6 +10,7 @@ import { useApplyAppearance } from '@/hooks/use-theme';
 import { errorMessage } from '@/lib/errors';
 import { useAuthStore } from '@/stores/auth-store';
 import { useSystemStore } from '@/stores/system-store';
+import { useNames } from '@/lib/names';
 
 /**
  * Renders the application only once the server confirms a session. When the
@@ -51,6 +52,7 @@ function Centered({ children }: { children: ReactNode }) {
 }
 
 function Brand() {
+  const n = useNames();
   return (
     <div className="flex flex-col items-center gap-3 text-center">
       <LogoMark className="size-11" />
@@ -61,7 +63,7 @@ function Brand() {
           {MODULES.map((m, i) => (
             <span key={m.id}>
               {i > 0 && ' · '}
-              <span className="font-mono text-fg-muted">{m.name}</span>
+              <span className="font-mono text-fg-muted">{n.module(m.id)}</span>
             </span>
           ))}
         </p>

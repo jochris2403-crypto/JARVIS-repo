@@ -33,6 +33,7 @@ export class StructureService {
     database: string,
     change: StructureChange,
   ): Promise<StructurePreview> {
+    this.assertNotCassandra(connectionId);
     const schema = await this.connections.cachedSchema(connectionId, database);
     return planStructureChange(change, schema, await this.context(connectionId, schema, change));
   }
@@ -55,6 +56,7 @@ export class StructureService {
       throw new AppError('CONFIRMATION_REQUIRED', 'Structural changes need explicit confirmation.');
     }
 
+    this.assertNotCassandra(connectionId);
     // Plan from a fresh read, not the cache: the table may have changed since the preview.
     const schema = await this.connections.schema(connectionId, database);
     const plan = planStructureChange(
@@ -114,6 +116,25 @@ export class StructureService {
       warningCount,
       durationMs: Math.round(performance.now() - started),
     };
+  }
+
+  /**
+   * These changes are MySQL DDL; Cassandra and PostgreSQL tables change through
+   * Database Management's engine actions.
+   */
+  private assertNotCassandra(connectionId: string): void {
+    if (this.connections.engine(connectionId) === 'postgres') {
+      throw new AppError(
+        'BAD_REQUEST',
+        'These table changes are MySQL DDL. For PostgreSQL tables use the pg… actions of /manage/preview and /manage/apply (pgCreateTable, pgAddColumn, pgAlterColumn, pgDropColumn, pgSetPrimaryKey, pgAddUnique, pgAddCheck, pgAddForeignKey, pgDropConstraint, pgCreateIndex, pgDropIndex, pgRenameTable, pgDropTable…).',
+      );
+    }
+    if (this.connections.engine(connectionId) === 'cassandra') {
+      throw new AppError(
+        'BAD_REQUEST',
+        'These table changes are MySQL DDL. For Cassandra tables use the CQL table actions of /manage/preview and /manage/apply (createCqlTable, addCqlColumns, dropCqlColumns, renameCqlColumn, alterCqlTableOptions, dropCqlTable).',
+      );
+    }
   }
 
   /**

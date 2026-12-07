@@ -1,3 +1,4 @@
+import { names } from '@/lib/names';
 /** The greeting a new terminal prints before the shell's first prompt. */
 
 /** Letter-spaced, so it reads in any monospace font (block glyphs leave gaps). */
@@ -13,11 +14,12 @@ const TIPS = [
   'Close the page: this shell keeps running and is here when you come back.',
 ];
 
-function greeting(hour: number): string {
-  if (hour < 5) return 'Burning the midnight oil, boss?';
-  if (hour < 12) return 'Good morning, boss.';
-  if (hour < 18) return 'Good afternoon, boss.';
-  return 'Good evening, boss.';
+function greeting(hour: number, stark: boolean): string {
+  const who = stark ? ', boss' : '';
+  if (hour < 5) return stark ? 'Burning the midnight oil, boss?' : 'Working late?';
+  if (hour < 12) return `Good morning${who}.`;
+  if (hour < 18) return `Good afternoon${who}.`;
+  return `Good evening${who}.`;
 }
 
 const rgb = (hex: string) => {
@@ -55,9 +57,9 @@ export function bannerText(info: BannerInfo): string {
   if (info.cols < 64) {
     return [
       '',
-      ` ${gradientAt(info.accent, info.accent, 0)}◉${reset} \x1b[1m${gradientAt(info.accent, info.accent2, 0.5)}STARK${reset} \x1b[1mF.R.I.D.A.Y.${reset}`,
+      ` ${gradientAt(info.accent, info.accent, 0)}◉${reset} \x1b[1m${gradientAt(info.accent, info.accent2, 0.5)}STARK${reset} \x1b[1m${names().module('friday')}${reset}`,
       ` ${dim}${where}${reset}`,
-      ` ${greeting(now.getHours())}`,
+      ` ${greeting(now.getHours(), names().stark)}`,
       '',
       '',
     ].join('\r\n');
@@ -71,10 +73,10 @@ export function bannerText(info: BannerInfo): string {
   const ring = `${gradientAt(info.accent, info.accent, 0)}◉${reset}`;
   return [
     '',
-    ` ${ring}${logo}   ${dim}│${reset} \x1b[1mF.R.I.D.A.Y. terminal${reset}`,
+    ` ${ring}${logo}   ${dim}│${reset} \x1b[1m${names().module('friday')} terminal${reset}`,
     `    ${dim}${where}${reset}`,
     '',
-    ` ${greeting(now.getHours())} ${dim}${tip}${reset}`,
+    ` ${greeting(now.getHours(), names().stark)} ${dim}${tip}${reset}`,
     '',
     '',
   ].join('\r\n');

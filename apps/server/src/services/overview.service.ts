@@ -8,6 +8,14 @@ import {
 import type { ConnectionManager } from '../db/connection-manager.js';
 import { toQueryError } from '../db/mysql-errors.js';
 import { AppError } from '../errors/app-error.js';
+import { toCassandraQueryError } from '../db/cassandra.js';
+import { toPgQueryError } from '../db/postgres.js';
+import { loadKeyspaceOverview } from '../introspection/cassandra-introspector.js';
+import { loadPgOverview } from '../introspection/postgres-introspector.js';
+import { toClickHouseQueryError } from '../db/clickhouse.js';
+import { toElasticQueryError } from '../db/elasticsearch.js';
+import { loadClickHouseOverview } from '../introspection/clickhouse-introspector.js';
+import { loadElasticOverview } from '../introspection/elasticsearch-introspector.js';
 
 const SECTION_TIMEOUT_MS = 15_000;
 
@@ -29,6 +37,33 @@ export class OverviewService {
   constructor(private readonly manager: ConnectionManager) {}
 
   async overview(connectionId: string, database: string): Promise<DatabaseOverview> {
+    const engine = this.manager.engine(connectionId);
+    if (engine === 'postgres') {
+      return loadPgOverview(this.manager.getPg(connectionId), database).catch((e: unknown) => {
+        throw toPgQueryError(e);
+      });
+    }
+    if (engine === 'cassandra') {
+      return loadKeyspaceOverview(this.manager.getCassandra(connectionId), database).catch(
+        (e: unknown) => {
+          throw toCassandraQueryError(e);
+        },
+      );
+    }
+    if (engine === 'clickhouse') {
+      return loadClickHouseOverview(this.manager.getClickHouse(connectionId), database).catch(
+        (e: unknown) => {
+          throw toClickHouseQueryError(e);
+        },
+      );
+    }
+    if (engine === 'elasticsearch') {
+      return loadElasticOverview(this.manager.getElastic(connectionId), database).catch(
+        (e: unknown) => {
+          throw toElasticQueryError(e);
+        },
+      );
+    }
     const pool = this.manager.getPool(connectionId);
     const unavailable: OverviewSection[] = [];
     const section = async <T>(name: OverviewSection, read: () => Promise<T>, fallback: T) => {

@@ -8,9 +8,10 @@ import type {
 import { EditorSelection } from '@codemirror/state';
 import { ideInfo, ideSocketUrl } from '@/api/ide';
 import { notify } from '@/lib/notify';
-import { keyOf, selectTarget, useEdithStore } from '../../edith/edith-store';
+import { keyOf, selectFridayTarget, useEdithStore } from '../../edith/edith-store';
 import { editorStates, getActiveView, useFridayStore } from '../friday-store';
 import { useClaudeStore } from './claude-store';
+import { names } from '@/lib/names';
 
 /**
  * This tab's side of the Claude Code bridge: it tells the server what is open and
@@ -34,7 +35,7 @@ function send(message: IdeClientMessage) {
 
 /** The editors and selection of the repository on screen, as the bridge wants them. */
 function snapshot(): Extract<IdeClientMessage, { t: 'state' }> {
-  const target = selectTarget(useEdithStore.getState());
+  const target = selectFridayTarget(useEdithStore.getState());
   const key = keyOf(target);
   const f = useFridayStore.getState();
   const tabs = key ? (f.tabs[key] ?? []) : [];
@@ -90,7 +91,7 @@ function schedulePush() {
 /** Waits until the editor on screen shows `path` of the active repository. */
 async function viewShowing(path: string) {
   for (let i = 0; i < 60; i++) {
-    const key = keyOf(selectTarget(useEdithStore.getState()));
+    const key = keyOf(selectFridayTarget(useEdithStore.getState()));
     const f = useFridayStore.getState();
     const id = key ? f.active[key] : null;
     const view = getActiveView();
@@ -104,14 +105,15 @@ async function viewShowing(path: string) {
 
 async function run(command: IdeCommand): Promise<string | null> {
   const edith = useEdithStore.getState();
-  if (edith.activeRepoId !== command.target.repoId) edith.select(command.target.repoId);
+  if (edith.fridayRepoId !== command.target.repoId)
+    edith.selectFor('friday', command.target.repoId);
   const worktree = useEdithStore.getState().worktreeByRepo[command.target.repoId] ?? null;
   if (worktree !== command.target.worktree)
     useEdithStore.getState().selectWorktree(command.target.worktree);
 
   const friday = useFridayStore.getState();
   if (command.kind === 'save') {
-    const key = keyOf(selectTarget(useEdithStore.getState()));
+    const key = keyOf(selectFridayTarget(useEdithStore.getState()));
     const id = Object.values(friday.buffers).find(
       (b) => b.key === key && b.path === command.path,
     )?.id;
@@ -163,7 +165,7 @@ function handle(message: IdeServerMessage) {
       store.setClients(message.count);
       if (message.count > before) {
         notify('success', 'Claude Code connected', {
-          description: 'It sees the file and selection you have open in F.R.I.D.A.Y.',
+          description: `It sees the file and selection you have open in ${names().module('friday')}.`,
         });
         // Tell the new session what is open right away.
         lastState = '';

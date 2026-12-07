@@ -4,6 +4,7 @@ import {
   Copy,
   GitBranchPlus,
   GitCommitHorizontal,
+  GitCompareArrows,
   History as HistoryIcon,
   ListRestart,
   LogIn,
@@ -44,6 +45,7 @@ import { copyText } from '@/lib/clipboard';
 import { notify } from '@/lib/notify';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import { ChangeCounts, DiffLayoutToggle, DiffView } from './diff-view';
+import { fullDiffHref } from './full-diff-model';
 import { useActiveStatus, useEdithStore } from './edith-store';
 import { laneColor, layoutGraph, type GraphRow } from './graph';
 import { shortSha } from './model';
@@ -389,6 +391,18 @@ function CommitPanel({
                     <RotateCcw /> Hard — discard everything after it
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onSelect={() => navigate(fullDiffHref({ source: 'commit', commit: c.hash }))}
+                  >
+                    <GitCompareArrows /> Full diff of this commit
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      navigate(fullDiffHref({ source: 'range', from: c.hash, to: 'HEAD' }))
+                    }
+                  >
+                    <GitCompareArrows /> Compare with HEAD
+                  </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() =>
                       void copyText(c.hash).then(() => notify('success', 'Commit id copied'))

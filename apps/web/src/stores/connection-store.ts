@@ -117,7 +117,23 @@ export const useConnectionStore = create<ConnectionState>()(
 
           const names = new Set(databases.map((d) => d.name));
           const profile = get().profiles.find((p) => p.id === id);
-          const preferred = [get().lastDatabase[id], profile?.database].find(
+          // PostgreSQL's `database` is the database connected to; its schemas are listed, and
+          // `public` is where most tables live.
+          // Cassandra with no default keyspace: open the only user keyspace, if there is one.
+          // ClickHouse with no default database opens `default`, like its own clients.
+          const userKeyspaces = databases.filter((d) => !d.system);
+          const fallback =
+            profile?.engine === 'postgres'
+              ? 'public'
+              : profile?.engine === 'cassandra' && !profile.database && userKeyspaces.length === 1
+                ? userKeyspaces[0]!.name
+                : // Elasticsearch has one "database", the cluster: open it.
+                  profile?.engine === 'elasticsearch'
+                  ? databases[0]?.name
+                  : profile?.engine === 'clickhouse' && !profile.database
+                    ? 'default'
+                    : profile?.database;
+          const preferred = [get().lastDatabase[id], fallback].find(
             (name): name is string => name !== undefined && names.has(name),
           );
           if (preferred) await get().selectDatabase(preferred);
@@ -215,7 +231,11 @@ export const useConnectionStore = create<ConnectionState>()(
             const profile = await api.openConnection(id);
             replaceProfile(profile);
             notify('success', `Connected to ${profile.name}`, {
-              description: profile.serverVersion ? `MySQL ${profile.serverVersion}` : undefined,
+              description: profile.serverVersion
+                ? (profile.engine ?? 'mysql') === 'mysql'
+                  ? `MySQL ${profile.serverVersion}`
+                  : profile.serverVersion
+                : undefined,
             });
           } catch (error) {
             notify('error', `Could not connect to ${name}`, { description: errorMessage(error) });

@@ -6,21 +6,28 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --conditions=development --env-file-if-exists=../../.env src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --sourcemap --outfile=dist/index.js",
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --sourcemap --outfile=dist/index.js && esbuild src/zoho/host/host-main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --sourcemap --outfile=dist/zoho-host.js",
     "start": "node --env-file-if-exists=../../.env --enable-source-maps dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "@clickhouse/client": "^1.25.0",
+    "@elastic/elasticsearch": "^9.5.1",
+    "@ioredis/commands": "2.0.0",
     "@jarvis/shared": "0.1.0",
+    "cassandra-driver": "4.10.0",
     "express": "^5.3.0",
     "helmet": "^8.3.0",
+    "ioredis": "6.0.0",
     "mysql2": "^3.24.6",
+    "pg": "8.23.1",
     "ws": "8.23.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
+    "@types/pg": "8.23.1",
     "@types/supertest": "^7.2.1",
     "@types/ws": "8.18.2",
     "esbuild": "^0.28.2",

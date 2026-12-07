@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui-store';
-import { keyOf, selectTarget, useEdithStore } from '../../edith/edith-store';
+import { keyOf, selectFridayTarget, useEdithStore } from '../../edith/edith-store';
 import { useFridayStore } from '../friday-store';
 import { shortcutHint } from '../shortcuts';
 import {
@@ -32,7 +32,7 @@ const NO_TABS: string[] = [];
 
 /** The terminal panel: a tab per shell of the current repository. Loaded on first open. */
 export default function TerminalPanel() {
-  const key = useEdithStore((s) => keyOf(selectTarget(s)));
+  const key = useEdithStore((s) => keyOf(selectFridayTarget(s)));
   const info = useTerminalStore((s) => s.info);
   const infoError = useTerminalStore((s) => s.infoError);
   const tabs = useTerminalStore((s) => (key ? s.tabs[key] : undefined)) ?? NO_TABS;

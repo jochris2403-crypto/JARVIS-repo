@@ -41,6 +41,7 @@ import {
   type QuerySpec,
   type TableInfo,
 } from '@jarvis/shared';
+import { toCqlOptions, type CqlBuilderState } from './cql-model';
 
 /*
  * The query builder's editing model.
@@ -256,6 +257,8 @@ export interface BuilderState {
   ctes: CteNode[];
   /** Queries combined with UNION (main query only). */
   unions: UnionNode[];
+  /** Cassandra drafts: CQL relations, selectors and limits (cql-model.ts). */
+  cql?: CqlBuilderState;
 }
 
 export type ConditionTree = 'where' | 'having';
@@ -1904,6 +1907,7 @@ export function toSpec(state: BuilderState): QuerySpec {
     ...(unions
       ? { union: state.unions.map((u) => ({ all: u.all, query: toCore(u.query, aliasOf) })) }
       : {}),
+    ...(state.cql ? { cql: toCqlOptions(state) } : {}),
   };
 }
 

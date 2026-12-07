@@ -24,7 +24,7 @@ export interface ScopeNavigation {
   back: (depth?: number) => void;
 }
 
-/** Provided by the Query Builder; the default (no provider) edits the main query. */
+/** Provided by the Workshop's Build mode; the default (no provider) edits the main query. */
 export const ScopeContext = createContext<ScopeNavigation>({
   path: [],
   open: () => undefined,

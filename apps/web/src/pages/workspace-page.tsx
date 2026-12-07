@@ -1,18 +1,17 @@
-import { getWorkspace, type WorkspaceId } from '@jarvis/shared';
-import { CircleAlert, Database, Lock, Plus, RefreshCw, Unplug } from 'lucide-react';
+import { engineHasWorkspace, getEngine, getWorkspace, type WorkspaceId } from '@jarvis/shared';
+import { Ban, CircleAlert, Database, Lock, Plus, RefreshCw, Unplug } from 'lucide-react';
 import { Suspense, useEffect, type ReactNode } from 'react';
 import { WorkspaceErrorBoundary } from '@/components/layout/workspace-error-boundary';
 import {
-  DataExplorer,
-  ManageWorkspace,
+  Holomap,
   preloadWorkspace,
-  QueryBuilder,
-  RelationshipDesigner,
-  SchemaExplorer,
+  Schematics,
   SchemaSummary,
-  StructureWorkspace,
+  Workshop,
 } from '@/app/lazy-workspaces';
 import { WORKSPACE_ICONS } from '@/app/workspace-icons';
+import { moduleNav, MODULE_HOME } from '@/app/modules';
+import { NavLink } from 'react-router';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -45,21 +44,42 @@ export function WorkspacePage({ id }: { id: WorkspaceId }) {
 }
 
 function WorkspaceFrame({ id }: { id: WorkspaceId }) {
-  const workspace = getWorkspace(id);
-  const Icon = WORKSPACE_ICONS[id];
   const active = useConnectionStore(selectActiveProfile);
+  const engine = getEngine(active?.engine);
+  // Labels and descriptions as this engine's tabs show them (e.g. "CQL Editor").
+  const workspace = {
+    ...getWorkspace(id),
+    ...moduleNav('jarvis', active?.engine).find((w) => w.id === id),
+  };
+  const Icon = WORKSPACE_ICONS[id];
   const activeDatabase = useConnectionStore((s) => s.activeDatabase);
   const schema = useConnectionStore((s) => s.schema);
-  const databasesStatus = useConnectionStore((s) => s.databasesStatus);
+
+  if (active && !engineHasWorkspace(active.engine, id)) {
+    return (
+      <div className="flex h-full items-center justify-center p-6">
+        <EmptyState
+          icon={Ban}
+          title={`${getWorkspace(id).label} is not available for ${engine.label}`}
+          description={
+            id === 'relationships'
+              ? `${engine.label} has no foreign keys, so there are no relationships to draw.`
+              : `${active.name} is a ${engine.label} connection; this tab works with MySQL connections.`
+          }
+          actions={
+            <Button asChild variant="primary">
+              <NavLink to={MODULE_HOME.jarvis}>Go to Overview</NavLink>
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
 
   // These workspaces are full-bleed and bring their own header.
-  if (id === 'query' && active && schema) return <QueryBuilder schema={schema} />;
-  if (id === 'relationships' && active && schema) return <RelationshipDesigner schema={schema} />;
-  if (id === 'schema' && active && schema) return <SchemaExplorer schema={schema} />;
-  if (id === 'data' && active && schema) return <DataExplorer schema={schema} />;
-  if (id === 'structure' && active && schema) return <StructureWorkspace schema={schema} />;
-  // Needs only the database list: databases can be created before one is chosen.
-  if (id === 'manage' && active && databasesStatus === 'ready') return <ManageWorkspace />;
+  if (id === 'query' && active && schema) return <Workshop schema={schema} />;
+  if (id === 'relationships' && active && schema) return <Holomap schema={schema} />;
+  if (id === 'schema' && active && schema) return <Schematics schema={schema} />;
 
   return (
     <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-5 px-6 py-6">
@@ -87,7 +107,10 @@ function WorkspaceFrame({ id }: { id: WorkspaceId }) {
           <p className="mt-0.5 text-xs text-fg-muted">
             {workspace.description}
             {active?.serverVersion && id === 'overview' && (
-              <span className="text-fg-subtle"> · MySQL {active.serverVersion}</span>
+              <span className="text-fg-subtle">
+                {' '}
+                · {engine.id === 'mysql' ? `MySQL ${active.serverVersion}` : active.serverVersion}
+              </span>
             )}
           </p>
         </div>
@@ -118,17 +141,18 @@ function WorkspaceContent({ label }: { label: string }) {
   const schemaError = useConnectionStore((s) => s.schemaError);
   const refreshSchema = useConnectionStore((s) => s.refreshSchema);
   const openDialog = useConnectionStore((s) => s.openDialog);
+  const noun = getEngine(useConnectionStore(selectActiveProfile)?.engine).databaseNoun;
 
   if (!hasActive) {
     return (
       <Frame>
         <EmptyState
           icon={Unplug}
-          title="No active MySQL connection"
+          title="No active database connection"
           description={
             hasProfiles
               ? `${label} works on a live database. Open one of your saved connections from the sidebar, or add another.`
-              : `${label} works on a live database. Add a connection to a MySQL server to get started.`
+              : `${label} works on a live database. Add a connection to a MySQL, PostgreSQL, Cassandra, ClickHouse or Elasticsearch server to get started.`
           }
           actions={
             <Button variant="primary" onClick={() => openDialog({ mode: 'create' })}>
@@ -145,7 +169,7 @@ function WorkspaceContent({ label }: { label: string }) {
       <Frame>
         <EmptyState
           icon={CircleAlert}
-          title="Could not list databases"
+          title={`Could not list ${noun}s`}
           description={databasesError}
           actions={
             <Button onClick={() => void refreshSchema()}>
@@ -163,12 +187,12 @@ function WorkspaceContent({ label }: { label: string }) {
         {databasesStatus === 'ready' ? (
           <EmptyState
             icon={Database}
-            title="Select a database"
-            description="You are connected. Choose the database you want to work with."
+            title={`Select a ${noun}`}
+            description={`You are connected. Choose the ${noun} you want to work with.`}
             actions={<DatabaseSwitcher />}
           />
         ) : (
-          <Loading label="Loading databases…" />
+          <Loading label={`Loading ${noun}s…`} />
         )}
       </Frame>
     );
@@ -179,7 +203,7 @@ function WorkspaceContent({ label }: { label: string }) {
       <Frame>
         <EmptyState
           icon={CircleAlert}
-          title="Could not read the schema"
+          title={`Could not read ${noun} ${activeDatabase}`}
           description={schemaError}
           actions={
             <Button onClick={() => void refreshSchema()}>
@@ -194,7 +218,7 @@ function WorkspaceContent({ label }: { label: string }) {
   if (!schema) {
     return (
       <Frame>
-        <Loading label={`Reading schema of ${activeDatabase}…`} />
+        <Loading label={`Reading ${activeDatabase}…`} />
       </Frame>
     );
   }

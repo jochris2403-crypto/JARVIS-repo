@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import { cqlManageOperationSchema } from './cassandra-manage.js';
+import { pgManageOperationSchema } from './pg-manage.js';
+
+export * from './cassandra-manage.js';
+export * from './pg-manage.js';
 
 // ---------------------------------------------------------------------------
 // Database Management workspace: structured DDL requests. The client never
@@ -150,15 +155,32 @@ export const manageOperationSchema = z.discriminatedUnion('action', [
 export type ManageOperation = z.input<typeof manageOperationSchema>;
 export type ManageAction = ManageOperation['action'];
 
-export const managePreviewRequestSchema = z.object({ operation: manageOperationSchema });
+/**
+ * Every operation the manage endpoints accept: MySQL's, Cassandra's, then PostgreSQL's. Each
+ * action belongs to one engine; the server refuses it on a connection of another.
+ */
+export const anyManageOperationSchema = z.discriminatedUnion('action', [
+  manageOperationSchema,
+  cqlManageOperationSchema,
+  pgManageOperationSchema,
+]);
+export type AnyManageOperation = z.input<typeof anyManageOperationSchema>;
+export type AnyManageAction = AnyManageOperation['action'];
+
+export const managePreviewRequestSchema = z.object({ operation: anyManageOperationSchema });
 export type ManagePreviewRequest = z.input<typeof managePreviewRequestSchema>;
 
 export const manageApplyRequestSchema = z.object({
-  operation: manageOperationSchema,
+  operation: anyManageOperationSchema,
   /** Must be true; the server refuses the change otherwise. */
   confirm: z.boolean().default(false),
   /** For operations whose preview names a `typedConfirmation`: the user typed it. */
   confirmText: z.string().max(64).optional(),
+  /**
+   * PostgreSQL: the statements the user reviewed. When given, the server refuses
+   * (CONFLICT) if the change would now generate anything else.
+   */
+  expectedStatements: z.array(z.string()).max(4000).optional(),
 });
 export type ManageApplyRequest = z.input<typeof manageApplyRequestSchema>;
 

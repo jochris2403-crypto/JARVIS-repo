@@ -22,10 +22,15 @@ import type { HistoryService } from './services/history.service.js';
 import type { SavedQueryService } from './services/saved-query.service.js';
 import type { OverviewService } from './services/overview.service.js';
 import type { GitService } from './services/git.service.js';
+import type { HomerService } from './homer/homer.service.js';
+import type { KarenService } from './karen/karen.service.js';
 import type { TerminalService } from './services/terminal.service.js';
+import type { ZohoService } from './zoho/zoho.service.js';
 import type { ClaudeIdeBridge } from './ide/claude-ide.js';
 import type { CopilotService } from './copilot/copilot.service.js';
 import type { ChatService } from './chat/chat.service.js';
+import type { CassandraBrowseService } from './services/cassandra-browse.service.js';
+import type { ElasticBrowseService } from './services/elastic-browse.service.js';
 
 export interface AppDeps {
   config: Pick<ServerConfig, 'allowedOrigins' | 'env'> &
@@ -43,11 +48,17 @@ export interface AppDeps {
   historyService: HistoryService;
   savedQueryService: SavedQueryService;
   overviewService: OverviewService;
+  /** V.E.R.O.N.I.C.A.'s Data Explorer for Cassandra; absent in tests that do not need it. */
+  cassandraBrowseService?: CassandraBrowseService;
+  elasticBrowseService: ElasticBrowseService;
   gitService: GitService;
+  homerService?: HomerService;
+  karenService?: KarenService;
   terminalService?: TerminalService;
   ideBridge?: ClaudeIdeBridge;
   copilotService?: CopilotService;
   chatService?: ChatService;
+  zohoService?: ZohoService;
   startedAt?: number;
   /** Directory of the built web app. When present it is served with an SPA fallback. */
   staticDir?: string;
@@ -71,11 +82,16 @@ export function createApp({
   historyService,
   savedQueryService,
   overviewService,
+  cassandraBrowseService,
+  elasticBrowseService,
   gitService,
+  homerService,
+  karenService,
   terminalService,
   ideBridge,
   copilotService,
   chatService,
+  zohoService,
   startedAt = Date.now(),
   staticDir,
   auth,
@@ -123,11 +139,16 @@ export function createApp({
       historyService,
       savedQueryService,
       overviewService,
+      cassandraBrowseService,
+      elasticBrowseService,
       gitService,
+      homerService,
+      karenService,
       terminalService,
       ideBridge,
       copilotService,
       chatService,
+      zohoService,
       auth,
       loginThrottle,
     }),

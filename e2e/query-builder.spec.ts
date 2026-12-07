@@ -11,7 +11,7 @@ test.describe('visual query builder', () => {
     // Step 1: pick a table from the explorer, then a related one inside the builder.
     await sidebar.getByRole('treeitem', { name: /^ContactDetails/ }).hover();
     await sidebar.getByRole('button', { name: 'Add ContactDetails to query' }).click();
-    await expect(page.getByRole('heading', { level: 1, name: 'Query Builder' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Workshop' })).toBeVisible();
     await page.getByRole('button', { name: 'Add related table ContactPhones' }).click();
 
     const sql = page.getByLabel('SQL statement');
@@ -57,8 +57,9 @@ test.describe('visual query builder', () => {
     await connectToDemoDatabase(page, 'Agg');
     await page
       .getByRole('navigation', { name: 'Workspaces' })
-      .getByRole('link', { name: 'Query Builder' })
+      .getByRole('link', { name: 'Workshop' })
       .click();
+    await page.getByRole('radio', { name: 'Build' }).click();
     await chooseOption(page.getByLabel('Add table'), 'ContactPhones');
     await page.getByRole('checkbox', { name: 'ContactPhones.country_code' }).check();
 
@@ -87,8 +88,9 @@ test.describe('visual query builder', () => {
     await connectToDemoDatabase(page, 'Cancel');
     await page
       .getByRole('navigation', { name: 'Workspaces' })
-      .getByRole('link', { name: 'Query Builder' })
+      .getByRole('link', { name: 'Workshop' })
       .click();
+    await page.getByRole('radio', { name: 'Build' }).click();
 
     // Cross-joining a 4-row table with itself 14 times makes ~268 million rows. Summing a
     // column forces MySQL to visit every one (a bare COUNT(*) is answered without scanning).
@@ -127,8 +129,9 @@ test.describe('visual query builder', () => {
     await connectToDemoDatabase(page, 'Advanced');
     await page
       .getByRole('navigation', { name: 'Workspaces' })
-      .getByRole('link', { name: 'Query Builder' })
+      .getByRole('link', { name: 'Workshop' })
       .click();
+    await page.getByRole('radio', { name: 'Build' }).click();
     await chooseOption(page.getByLabel('Add table'), 'ContactDetails');
 
     // Advanced: UPPER(first_name) as a computed column.

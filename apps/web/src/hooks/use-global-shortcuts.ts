@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import { MODULE_NAV } from '@/app/modules';
+import { moduleNav } from '@/app/modules';
+import { activeEngine } from '@/hooks/use-module-nav';
 import { isInTerminal } from '@/features/friday/terminal/terminal-io';
 import { useUiStore } from '@/stores/ui-store';
 
@@ -14,7 +15,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
  * - Mod+K         command palette
  * - Mod+B         toggle sidebar
  * - Alt+1 … Alt+9 switch view within the active module (Cmd/Ctrl+digit is reserved by browsers for tabs)
- * - Mod+,         settings
+ * - Mod+,         settings (a dialog)
  */
 export function useGlobalShortcuts(): void {
   const navigate = useNavigate();
@@ -38,14 +39,14 @@ export function useGlobalShortcuts(): void {
       }
       if (mod && event.key === ',') {
         event.preventDefault();
-        void navigate('/settings');
+        ui.setSettingsOpen(true);
         return;
       }
       if (event.altKey && !mod && !isEditableTarget(event.target)) {
         // Use `code` — on macOS, Option+digit produces a symbol in `key`.
         const match = /^Digit([1-9])$/.exec(event.code);
         // The shell keeps lastModule in step with the route, so it is the module on screen.
-        const items = MODULE_NAV[ui.lastModule];
+        const items = moduleNav(ui.lastModule, activeEngine());
         const item = match ? items.find((w) => w.shortcut === match[1]) : undefined;
         if (item) {
           event.preventDefault();

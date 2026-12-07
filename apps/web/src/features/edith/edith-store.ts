@@ -8,16 +8,35 @@ import { notify } from '@/lib/notify';
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
 
+/**
+ * E.D.I.T.H. and F.R.I.D.A.Y. each keep their own folder: FRIDAY can have a plain
+ * workspace folder open while EDITH works on a Git repository (for example one cloned
+ * inside that folder). Other modules leave the choice as it is.
+ */
+export type RepoView = 'friday' | 'edith';
+
+export function viewOfPath(pathname: string): RepoView | null {
+  if (pathname === '/edith' || pathname.startsWith('/edith/')) return 'edith';
+  if (pathname === '/friday' || pathname.startsWith('/friday/')) return 'friday';
+  return null;
+}
+
 export type DiffLayout = 'vertical' | 'horizontal';
-export type RepoDialog = { mode: 'add' } | { mode: 'clone' } | { mode: 'init' };
+/** `create` is F.R.I.D.A.Y.'s "New folder": the folder only, no `git init`. */
+export type RepoDialog =
+  { mode: 'add' } | { mode: 'clone' } | { mode: 'init' } | { mode: 'create' };
 
 interface EdithState {
   info: GitInfo | null;
   repos: GitRepo[];
   reposStatus: LoadStatus;
   reposError: string | null;
-  /** Persisted: the repository on screen, and the worktree chosen per repository. */
+  /** The repository of the module on screen: `edithRepoId` in EDITH, else `fridayRepoId`. */
   activeRepoId: string | null;
+  /** Persisted: each module's own folder, and the worktree chosen per repository. */
+  fridayRepoId: string | null;
+  edithRepoId: string | null;
+  view: RepoView;
   worktreeByRepo: Record<string, string | null>;
 
   status: GitStatus | null;
@@ -40,7 +59,12 @@ interface EdithState {
 
   loadInfo: () => Promise<void>;
   loadRepos: () => Promise<void>;
+  /** Chooses the repository of the module on screen. */
   select: (repoId: string | null) => void;
+  /** Chooses a module's repository, whether or not it is on screen. */
+  selectFor: (view: RepoView, repoId: string | null) => void;
+  /** Called on navigation: puts that module's repository on screen. */
+  setView: (view: RepoView) => void;
   selectWorktree: (path: string | null) => void;
   refreshStatus: (options?: { quiet?: boolean }) => Promise<void>;
   /** Runs a command against the active target; the result's status replaces the current one. */
@@ -58,7 +82,8 @@ interface EdithState {
   setStatusBoardOpen: (open: boolean) => void;
   setRebaseBase: (rev: string | null) => void;
   setDiffLayout: (layout: DiffLayout) => void;
-  repoAdded: (repo: GitRepo) => void;
+  /** Adds a repository to the list and opens it, unless `select` is false. */
+  repoAdded: (repo: GitRepo, options?: { select?: boolean }) => void;
   repoRemoved: (id: string) => void;
 }
 
@@ -76,6 +101,34 @@ export function selectTarget(
 export const selectActiveRepo = (s: EdithState): GitRepo | undefined =>
   s.repos.find((r) => r.id === s.activeRepoId);
 
+/** F.R.I.D.A.Y.'s folder, even while E.D.I.T.H. is on screen (editor tabs, terminals, extensions). */
+export function selectFridayTarget(
+  s: Pick<EdithState, 'fridayRepoId' | 'worktreeByRepo'>,
+): RepoTarget | null {
+  return s.fridayRepoId
+    ? { repoId: s.fridayRepoId, worktree: s.worktreeByRepo[s.fridayRepoId] ?? null }
+    : null;
+}
+
+const slotOf = (view: RepoView) => (view === 'edith' ? 'edithRepoId' : 'fridayRepoId');
+
+/**
+ * EDITH's repository when none is chosen yet: FRIDAY's folder when it has Git, else a
+ * Git repository inside that folder, else the first Git repository.
+ */
+function defaultEdithRepo(repos: GitRepo[], fridayRepoId: string | null): string | null {
+  const usable = repos.filter((r) => r.available && r.git);
+  const friday = repos.find((r) => r.id === fridayRepoId);
+  if (friday && usable.includes(friday)) return friday.id;
+  const inside = friday
+    ? usable.find((r) => r.path.startsWith(friday.path.replace(/[\\/]+$/, '') + '/'))
+    : undefined;
+  return (inside ?? usable[0] ?? repos[0])?.id ?? null;
+}
+
+const initialView = (): RepoView =>
+  (typeof window !== 'undefined' && viewOfPath(window.location.pathname)) || 'friday';
+
 let statusAbort: AbortController | undefined;
 const JOB_POLL_MS = 400;
 
@@ -87,6 +140,9 @@ export const useEdithStore = create<EdithState>()(
       reposStatus: 'idle',
       reposError: null,
       activeRepoId: null,
+      fridayRepoId: null,
+      edithRepoId: null,
+      view: initialView(),
       worktreeByRepo: {},
       status: null,
       statusKey: null,
@@ -112,24 +168,45 @@ export const useEdithStore = create<EdithState>()(
         set((s) => ({ reposStatus: s.repos.length ? s.reposStatus : 'loading', reposError: null }));
         try {
           const repos = await api.fetchRepos();
-          const { activeRepoId } = get();
-          const stillThere = repos.some((r) => r.id === activeRepoId);
-          set({
-            repos,
-            reposStatus: 'ready',
-            activeRepoId: stillThere ? activeRepoId : (repos[0]?.id ?? null),
-          });
-          if (!stillThere) set({ status: null, statusKey: null });
+          const { activeRepoId, view } = get();
+          const has = (id: string | null) => !!id && repos.some((r) => r.id === id);
+          const fridayRepoId = has(get().fridayRepoId)
+            ? get().fridayRepoId
+            : (repos[0]?.id ?? null);
+          const edithRepoId = has(get().edithRepoId)
+            ? get().edithRepoId
+            : defaultEdithRepo(repos, fridayRepoId);
+          const next = view === 'edith' ? edithRepoId : fridayRepoId;
+          set({ repos, reposStatus: 'ready', fridayRepoId, edithRepoId, activeRepoId: next });
+          if (next !== activeRepoId) set({ status: null, statusKey: null });
         } catch (error) {
           set({ reposStatus: 'error', reposError: errorMessage(error) });
         }
       },
 
-      select: (repoId) => {
-        if (repoId === get().activeRepoId) return;
+      select: (repoId) => get().selectFor(get().view, repoId),
+
+      selectFor: (view, repoId) => {
+        set({ [slotOf(view)]: repoId } as Partial<EdithState>);
+        if (view !== get().view || repoId === get().activeRepoId) return;
         statusAbort?.abort();
         set({ activeRepoId: repoId, status: null, statusKey: null, statusError: null });
         void get().refreshStatus();
+      },
+
+      setView: (view) => {
+        if (view === get().view) return;
+        set({ view });
+        const { repos, fridayRepoId } = get();
+        let repoId = get()[slotOf(view)];
+        if (view === 'edith' && !repoId && get().reposStatus === 'ready') {
+          repoId = defaultEdithRepo(repos, fridayRepoId);
+          set({ edithRepoId: repoId });
+        }
+        if (repoId === get().activeRepoId) return;
+        statusAbort?.abort();
+        set({ activeRepoId: repoId, status: null, statusKey: null, statusError: null });
+        if (repoId) void get().refreshStatus();
       },
 
       selectWorktree: (path) => {
@@ -262,34 +339,51 @@ export const useEdithStore = create<EdithState>()(
       setRebaseBase: (rebaseBase) => set({ rebaseBase }),
       setDiffLayout: (diffLayout) => set({ diffLayout }),
 
-      repoAdded: (repo) => {
+      repoAdded: (repo, { select = true } = {}) => {
         set((s) => ({
           repos: [...s.repos.filter((r) => r.id !== repo.id), repo].sort((a, b) =>
             a.name.localeCompare(b.name),
           ),
           reposStatus: 'ready',
         }));
-        get().select(repo.id);
+        if (select) get().select(repo.id);
       },
 
       repoRemoved: (id) => {
         const repos = get().repos.filter((r) => r.id !== id);
         set({ repos });
-        if (get().activeRepoId === id) {
-          set({ activeRepoId: null, status: null, statusKey: null });
-          get().select(repos[0]?.id ?? null);
+        if (get().fridayRepoId === id) get().selectFor('friday', repos[0]?.id ?? null);
+        if (get().edithRepoId === id) {
+          get().selectFor('edith', defaultEdithRepo(repos, get().fridayRepoId));
         }
       },
     }),
     {
       name: 'stark.edith',
-      version: 1,
+      version: 2,
       storage: createJSONStorage(() => localStorage),
-      partialize: ({ activeRepoId, worktreeByRepo, diffLayout }) => ({
-        activeRepoId,
+      partialize: ({ fridayRepoId, edithRepoId, worktreeByRepo, diffLayout }) => ({
+        fridayRepoId,
+        edithRepoId,
         worktreeByRepo,
         diffLayout,
       }),
+      // Version 1 had one repository for both modules: it becomes FRIDAY's folder.
+      migrate: (persisted, version) => {
+        const old = (persisted ?? {}) as Record<string, unknown>;
+        if (version < 2) {
+          const { activeRepoId, ...rest } = old;
+          return { ...rest, fridayRepoId: activeRepoId ?? null, edithRepoId: null };
+        }
+        return old;
+      },
+      merge: (persisted, current) => {
+        const state = { ...current, ...(persisted as Partial<EdithState>) };
+        return {
+          ...state,
+          activeRepoId: state.view === 'edith' ? state.edithRepoId : state.fridayRepoId,
+        };
+      },
     },
   ),
 );
@@ -310,4 +404,10 @@ function capitalize(s: string): string {
 /** The active repository/worktree status, only if it belongs to what is on screen. */
 export function useActiveStatus(): GitStatus | null {
   return useEdithStore((s) => (s.statusKey === keyOf(selectTarget(s)) ? s.status : null));
+}
+
+/** Whether the repository behind a target has Git: a plain folder has no HEAD, history or blame. */
+export function isGitTarget(target: { repoId: string } | null | undefined): boolean {
+  if (!target) return false;
+  return useEdithStore.getState().repos.find((r) => r.id === target.repoId)?.git ?? false;
 }

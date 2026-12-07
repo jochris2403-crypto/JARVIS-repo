@@ -17,7 +17,7 @@ import {
 } from './history-format';
 import { useHistoryStore } from './history-store';
 
-/** Sidebar: the latest runs, newest first. Click one to open it in the Query Builder. */
+/** Sidebar: the latest runs, newest first. Click one to open it in the Workshop. */
 export function RecentActivity() {
   const recent = useHistoryStore((s) => s.recent);
   const status = useHistoryStore((s) => s.recentStatus);

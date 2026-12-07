@@ -7,6 +7,7 @@ import {
   Ellipsis,
   GitBranch as BranchIcon,
   GitBranchPlus,
+  GitCompareArrows,
   GitMerge,
   GitPullRequestArrow,
   LogIn,
@@ -44,11 +45,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { formatRelativeTime } from '@/lib/utils';
+import { useNavigate } from 'react-router';
 import { useActiveStatus, useEdithStore } from './edith-store';
 import { shortSha } from './model';
 import { PromptDialog } from './prompt-dialog';
 import { openRebaseOnto } from './rebase-onto-store';
 import { ItemRow, Section } from './section';
+import { fullDiffHref } from './full-diff-model';
 import { useGitQuery } from './use-git-query';
 
 type Pending =
@@ -64,6 +67,7 @@ type Pending =
 
 /** Local branches, remote branches and tags — and everything you can do with them. */
 export function BranchesView() {
+  const navigate = useNavigate();
   const status = useActiveStatus();
   const run = useEdithStore((s) => s.run);
   const startJob = useEdithStore((s) => s.startJob);
@@ -163,6 +167,20 @@ export function BranchesView() {
                             </DropdownMenuItem>
                             <DropdownMenuItem onSelect={() => openRebaseOnto(b.name)}>
                               <GitPullRequestArrow /> Rebase {current} onto {b.name}…
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                navigate(
+                                  fullDiffHref({
+                                    source: 'range',
+                                    from: current,
+                                    to: b.name,
+                                    mergeBase: true,
+                                  }),
+                                )
+                              }
+                            >
+                              <GitCompareArrows /> Compare {b.name} with {current}
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                           </>

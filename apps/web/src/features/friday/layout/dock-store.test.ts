@@ -9,13 +9,19 @@ describe('dock layout', () => {
 
   it('moves panels to the left, right or bottom and shows a moved terminal', () => {
     const s = useDockStore.getState();
-    expect(s.zones).toEqual({ side: 'left', chat: 'right', terminal: 'bottom' });
+    expect(s.zones).toMatchObject({
+      side: 'left',
+      chat: 'right',
+      terminal: 'bottom',
+      output: 'bottom',
+    });
     s.move('side', 'right');
     s.move('terminal', 'left');
-    expect(useDockStore.getState().zones).toEqual({
+    expect(useDockStore.getState().zones).toMatchObject({
       side: 'right',
       chat: 'right',
       terminal: 'left',
+      output: 'bottom',
     });
     expect(useDockStore.getState().terminalOpen).toBe(true);
   });
@@ -49,6 +55,37 @@ describe('dock layout', () => {
       side: 'left',
       chat: 'right',
       terminal: 'right',
+      output: 'bottom',
+      edith: 'left',
+      jarvis: 'bottom',
+      homer: 'right',
+      karen: 'right',
     });
+    // No module panel until one is added.
+    expect(useDockStore.getState().modules).toEqual({
+      edith: false,
+      jarvis: false,
+      homer: false,
+      karen: false,
+    });
+  });
+
+  it('adds module panels, folds them, and unfolds one added again', () => {
+    const s = useDockStore.getState();
+    s.setAllModules(false);
+    s.setModuleOpen('homer', true);
+    expect(useDockStore.getState().modules.homer).toBe(true);
+    s.toggleCollapsed('homer');
+    expect(useDockStore.getState().collapsed).toContain('homer');
+    s.setModuleOpen('homer', false);
+    s.setModuleOpen('homer', true);
+    expect(useDockStore.getState().collapsed).not.toContain('homer');
+    s.setAllModules(true);
+    expect(Object.values(useDockStore.getState().modules)).toEqual([true, true, true, true]);
+    // Moving a module panel shows it.
+    s.setAllModules(false);
+    s.move('karen', 'left');
+    expect(useDockStore.getState().modules.karen).toBe(true);
+    s.setAllModules(false);
   });
 });

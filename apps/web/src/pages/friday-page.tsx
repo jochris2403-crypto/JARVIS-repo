@@ -5,6 +5,7 @@ import { FridayWorkspace } from '@/app/lazy-workspaces';
 import { WorkspaceErrorBoundary } from '@/components/layout/workspace-error-boundary';
 import { Spinner } from '@/components/ui/spinner';
 import { NotFoundPage } from './not-found-page';
+import { names } from '@/lib/names';
 
 /** Routes `/friday/:view` to the code editor. It works on E.D.I.T.H.'s repositories. */
 export function FridayPage() {
@@ -15,7 +16,7 @@ export function FridayPage() {
       <Suspense
         fallback={
           <div className="flex h-full items-center justify-center gap-2 text-xs text-fg-muted">
-            <Spinner /> Loading F.R.I.D.A.Y.…
+            <Spinner /> Loading {names().module('friday')}…
           </div>
         }
       >

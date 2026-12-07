@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { builderStateBlobSchema, queryModeSchema, STORED_SQL_MAX_LENGTH } from './history.js';
+import {
+  builderStateBlobSchema,
+  queryEngineFieldSchema,
+  queryModeSchema,
+  STORED_SQL_MAX_LENGTH,
+} from './history.js';
 
 /*
  * Saved queries, organised into one level of folders. A visual query keeps its
@@ -33,6 +38,8 @@ export const savedQuerySchema = z.object({
   folderId: z.string().nullable(),
   /** The connection it was written for; it may since have been deleted. */
   connectionId: z.string(),
+  /** Stamped by the server from the connection; absent on queries saved before engines were tracked. */
+  engine: queryEngineFieldSchema,
   database: z.string(),
   mode: queryModeSchema,
   sql: z.string(),

@@ -14,6 +14,7 @@ const SECRET = 'correct horse battery staple';
 
 function input(overrides: Partial<ConnectionCreateInput> = {}): ConnectionCreateInput {
   return {
+    engine: 'mysql',
     name: 'Local',
     host: '127.0.0.1',
     port: 3306,

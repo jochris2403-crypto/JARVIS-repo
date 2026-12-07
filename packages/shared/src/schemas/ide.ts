@@ -97,3 +97,32 @@ export const ideInfoSchema = z.object({
   claudeCommand: z.string().nullable(),
 });
 export type IdeInfo = z.infer<typeof ideInfoSchema>;
+
+// ── F.R.I.D.A.Y. editor: a file at a revision, and blame ────────────────────
+
+/** A file as it is in a revision (HEAD, a branch, a commit): for the git gutter and Compare. */
+export const fridayRevisionFileSchema = z.object({
+  path: z.string(),
+  rev: z.string(),
+  /** Null when the file does not exist in that revision. */
+  content: z.string().nullable(),
+  binary: z.boolean(),
+});
+export type FridayRevisionFile = z.infer<typeof fridayRevisionFileSchema>;
+
+/** Who last changed one line (`git blame`). A null `hash` means not committed yet. */
+export const fridayBlameLineSchema = z.object({
+  hash: z.string().nullable(),
+  author: z.string(),
+  /** Seconds since the epoch. */
+  time: z.number().int(),
+  summary: z.string(),
+});
+export type FridayBlameLine = z.infer<typeof fridayBlameLineSchema>;
+
+/** One entry per line of the file on disk, in order. */
+export const fridayBlameSchema = z.object({
+  path: z.string(),
+  lines: z.array(fridayBlameLineSchema),
+});
+export type FridayBlame = z.infer<typeof fridayBlameSchema>;

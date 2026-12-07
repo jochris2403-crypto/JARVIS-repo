@@ -36,10 +36,22 @@ function RebaseOntoForm({ initial, onClose }: { initial: string | null; onClose:
   const status = useActiveStatus();
   const run = useEdithStore((s) => s.run);
   const refs = useGitQuery<GitRefs>((t, signal) => fetchRefs(t, signal));
-  const [target, setTarget] = useState<string | null>(initial);
+  const [picked, setTarget] = useState<string | null>(initial);
   const [autostash, setAutostash] = useState(true);
   const [busy, setBusy] = useState(false);
   const current = status?.branch ?? null;
+  // Opened without a branch: start on main or master (local first), the usual upstream.
+  const fallback = useMemo(() => {
+    if (!refs.data) return null;
+    const local = refs.data.branches.map((b) => b.name);
+    const remote = refs.data.remoteBranches.map((b) => b.name);
+    return (
+      ['main', 'master'].find((n) => n !== current && local.includes(n)) ??
+      ['origin/main', 'origin/master'].find((n) => remote.includes(n)) ??
+      null
+    );
+  }, [refs.data, current]);
+  const target = picked ?? fallback;
   const blocked = status?.operation
     ? `A ${status.operation} is in progress. Finish or abort it first.`
     : !current

@@ -1,10 +1,9 @@
-/**
- * Hand-offs to the Table Structure workspace, which owns creating, renaming and
- * dropping tables. The parameter names and order are its contract.
- */
+import { structurePath } from '@/features/structure/paths';
+
+/** Table hand-offs to Schematics, which opens the table and its dialogs from the URL. */
 export const structurePaths = {
-  create: () => '/structure?action=create',
-  open: (table: string) => `/structure?table=${encodeURIComponent(table)}`,
-  rename: (table: string) => `/structure?table=${encodeURIComponent(table)}&action=rename`,
-  drop: (table: string) => `/structure?table=${encodeURIComponent(table)}&action=drop`,
+  create: () => structurePath(null, 'create'),
+  open: (table: string) => structurePath(table),
+  rename: (table: string) => structurePath(table, 'rename'),
+  drop: (table: string) => structurePath(table, 'drop'),
 };

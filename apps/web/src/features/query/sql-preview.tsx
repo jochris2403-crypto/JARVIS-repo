@@ -7,14 +7,20 @@ import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { useQueryStore } from '@/stores/query-store';
 import { useSqlStore } from '@/stores/sql-store';
+import { getEngine } from '@jarvis/shared';
+import { useActiveEngine } from '@/hooks/use-module-nav';
 
 const KEYWORDS =
-  'SELECT|DISTINCT|FROM|INNER|LEFT|RIGHT|CROSS|JOIN|ON|AS|WHERE|AND|OR|NOT|IN|BETWEEN|LIKE|REGEXP|IS|NULL|GROUP|BY|HAVING|ORDER|ASC|DESC|LIMIT|OFFSET|SEPARATOR|WITH|UNION|ALL|EXISTS|CASE|WHEN|THEN|ELSE|END|OVER|PARTITION|ESCAPE';
-/** Identifiers, strings, keywords, function names, numbers and placeholders — in that priority. */
+  'SELECT|DISTINCT|FROM|INNER|LEFT|RIGHT|CROSS|JOIN|ON|AS|WHERE|AND|OR|NOT|IN|BETWEEN|LIKE|ILIKE|REGEXP|IS|NULL|GROUP|BY|HAVING|ORDER|ASC|DESC|LIMIT|OFFSET|SEPARATOR|ALLOW|FILTERING|CONTAINS|KEY|PER|WITH|UNION|ALL|EXISTS|CASE|WHEN|THEN|ELSE|END|OVER|PARTITION|ESCAPE';
+/**
+ * Identifiers (MySQL backticks, PostgreSQL double quotes), strings, keywords, function
+ * names, numbers and placeholders (`?`, `$1`) — in that priority.
+ */
 const TOKEN = new RegExp(
-  "(`(?:[^`]|``)*`)|('(?:[^'\\\\]|\\\\.|'')*')|\\b(" +
+  '(`(?:[^`]|``)*`|"(?:[^"]|"")*")|' +
+    "('(?:[^'\\\\]|\\\\.|'')*')|\\b(" +
     KEYWORDS +
-    ')\\b|\\b([A-Z_]+)(?=\\()|\\b(\\d+(?:\\.\\d+)?)\\b|(\\?)',
+    ')\\b|\\b([A-Z_]+)(?=\\()|\\b(\\d+(?:\\.\\d+)?)\\b|(\\?|\\$\\d+)',
   'g',
 );
 
@@ -62,6 +68,7 @@ export function SqlPreview({ className }: { className?: string }) {
   const [view, setView] = useState<'readable' | 'parameterized'>('readable');
   const [copied, setCopied] = useState(false);
   const openInEditor = useSqlStore((s) => s.openInEditor);
+  const language = getEngine(useActiveEngine()).language;
 
   const blocked = issues.length > 0;
   const sql = compiled ? (view === 'readable' ? compiled.displaySql : compiled.sql) : null;
@@ -79,11 +86,11 @@ export function SqlPreview({ className }: { className?: string }) {
 
   return (
     <section
-      aria-label="Generated SQL"
+      aria-label={`Generated ${language}`}
       className={cn('flex min-h-0 flex-col bg-surface', className)}
     >
       <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border pr-2 pl-3">
-        <h2 className="text-xs font-semibold">Generated SQL</h2>
+        <h2 className="text-xs font-semibold">Generated {language}</h2>
         {status === 'loading' && (
           <Spinner className="size-3 text-fg-subtle" label="Generating SQL" />
         )}
@@ -101,10 +108,10 @@ export function SqlPreview({ className }: { className?: string }) {
             size="xs"
             variant="ghost"
             disabled={!compiled || blocked}
-            title="Open this statement in the SQL editor to change it by hand"
+            title={`Open this statement in the ${language} editor to change it by hand`}
             onClick={() => compiled && openInEditor(compiled.displaySql)}
           >
-            <SquarePen /> Edit as SQL
+            <SquarePen /> Edit as {language}
           </Button>
         </div>
       </header>
@@ -112,14 +119,14 @@ export function SqlPreview({ className }: { className?: string }) {
       <div className="min-h-0 flex-1 overflow-auto">
         {!hasTables ? (
           <p className="px-3 py-4 text-xs text-fg-subtle">
-            The SQL appears here as you build the query.
+            The {language} appears here as you build the query.
           </p>
         ) : (
           <>
             {blocked && (
               <div role="status" className="border-b border-border bg-warning-muted px-3 py-2">
                 <p className="text-xs font-medium text-warning">
-                  Finish these steps to update the SQL:
+                  Finish these steps to update the {language}:
                 </p>
                 <ul className="mt-1 list-disc pl-4 text-xs text-fg-muted">
                   {issues.map((issue, i) => (
@@ -138,7 +145,7 @@ export function SqlPreview({ className }: { className?: string }) {
             )}
             {sql && (
               <pre
-                aria-label="SQL statement"
+                aria-label={`${language} statement`}
                 className={cn(
                   'px-3 py-2.5 font-mono text-xs leading-5 whitespace-pre-wrap text-fg-muted',
                   (blocked || status === 'error') && 'opacity-40',

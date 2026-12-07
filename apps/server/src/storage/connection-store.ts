@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ConnectionCreateInput, ConnectionUpdateInput, SslConfig } from '@jarvis/shared';
+import type {
+  ConnectionCreateInput,
+  ConnectionUpdateInput,
+  DatabaseEngine,
+  SslConfig,
+} from '@jarvis/shared';
 import { AppError } from '../errors/app-error.js';
 import type { EncryptedSecret, SecretBox } from '../security/secret-box.js';
 
@@ -11,11 +16,13 @@ const FILE_VERSION = 1;
 /** A saved connection without its password. */
 export interface StoredConnection {
   id: string;
+  engine: DatabaseEngine;
   name: string;
   host: string;
   port: number;
   user: string;
   database?: string;
+  localDataCenter?: string;
   ssl: SslConfig;
   connectTimeoutMs: number;
   readOnly: boolean;
@@ -25,7 +32,9 @@ export interface StoredConnection {
   lastConnectedAt: string | null;
 }
 
-interface ConnectionRecord extends Omit<StoredConnection, 'hasPassword'> {
+interface ConnectionRecord extends Omit<StoredConnection, 'hasPassword' | 'engine'> {
+  /** Absent in connections saved before other engines were supported: MySQL. */
+  engine?: DatabaseEngine;
   /** Encrypted password; absent when the account has no password. */
   secret?: EncryptedSecret;
 }
@@ -167,6 +176,6 @@ export class ConnectionStore {
   }
 }
 
-function toStored({ secret, ...rest }: ConnectionRecord): StoredConnection {
-  return { ...rest, hasPassword: secret !== undefined };
+function toStored({ secret, engine, ...rest }: ConnectionRecord): StoredConnection {
+  return { ...rest, engine: engine ?? 'mysql', hasPassword: secret !== undefined };
 }

@@ -1,5 +1,5 @@
 import type { GitSearchMatch, GitSearchResult } from '@jarvis/shared';
-import { CaseSensitive, ChevronRight, Regex, Rows3, WholeWord } from 'lucide-react';
+import { CaseSensitive, ChevronRight, FileText, Regex, Rows3, WholeWord } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { searchFiles } from '@/api/git';
 import { Input } from '@/components/ui/input';
@@ -8,10 +8,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tooltip } from '@/components/ui/tooltip';
 import { errorMessage } from '@/lib/errors';
 import { cn } from '@/lib/utils';
-import { keyOf, selectTarget, useEdithStore } from '../edith/edith-store';
+import { keyOf, selectFridayTarget, useEdithStore } from '../edith/edith-store';
 import { CodeBadge } from '../edith/file-row';
 import { useFridayStore } from './friday-store';
 import { matchSpan, type SearchOptions as Options } from './match-span';
+import { layoutBlocks, type Block } from './search-blocks';
 import { shortcutHint } from './shortcuts';
 import { useFileStatus } from './use-file-status';
 
@@ -30,7 +31,7 @@ const readContextPref = () => {
 export function SearchPanel() {
   const request = useFridayStore((s) => s.searchRequest);
   const open = useFridayStore((s) => s.open);
-  const key = useEdithStore((s) => keyOf(selectTarget(s)));
+  const key = useEdithStore((s) => keyOf(selectFridayTarget(s)));
   const version = useEdithStore((s) => s.version);
   const fileStatus = useFileStatus();
   // Ctrl+H seeds the box with the editor's selection, on mount and on every later press.
@@ -63,7 +64,7 @@ export function SearchPanel() {
   const signature = JSON.stringify([key, query, include, opts, version, context]);
   useEffect(() => {
     if (!query.trim()) return;
-    const target = selectTarget(useEdithStore.getState());
+    const target = selectFridayTarget(useEdithStore.getState());
     if (!target) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -224,7 +225,7 @@ export function SearchPanel() {
       </div>
       <ul
         ref={listRef}
-        className="min-h-0 flex-1 overflow-auto py-1 text-xs"
+        className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2 text-xs"
         aria-label="Search results"
       >
         {(active ? groups : []).map(([path, matches]) => {
@@ -232,7 +233,11 @@ export function SearchPanel() {
           const code = fileStatus.get(path);
           const slash = path.lastIndexOf('/');
           return (
-            <li key={path}>
+            <li
+              key={path}
+              aria-label={path}
+              className="shrink-0 overflow-hidden rounded-md border border-border bg-bg"
+            >
               <button
                 type="button"
                 onClick={() =>
@@ -243,12 +248,16 @@ export function SearchPanel() {
                     return next;
                   })
                 }
-                className="sticky top-0 z-[1] flex w-full items-center gap-1.5 bg-surface px-2 py-1 text-left hover:bg-surface-hover"
+                className={cn(
+                  'sticky top-0 z-[1] flex w-full items-center gap-1.5 bg-surface-raised px-2 py-1.5 text-left hover:bg-surface-hover',
+                  !isCollapsed && 'border-b border-border',
+                )}
                 title={path}
               >
                 <ChevronRight
                   className={cn('size-3 shrink-0 text-fg-subtle', !isCollapsed && 'rotate-90')}
                 />
+                <FileText className="size-3.5 shrink-0 text-accent" />
                 <span className="shrink-0 font-medium text-fg">{path.slice(slash + 1)}</span>
                 <span className="min-w-0 flex-1 truncate text-2xs text-fg-subtle" dir="rtl">
                   <bdi>{slash >= 0 ? path.slice(0, slash) : ''}</bdi>
@@ -259,14 +268,15 @@ export function SearchPanel() {
                 </span>
               </button>
               {!isCollapsed && (
-                <ul>
-                  {matches.map((m) => {
+                <ul className="py-0.5">
+                  {layoutBlocks(matches).map((block) => {
                     flatIndex++;
                     const index = flatIndex;
+                    const m = block.match;
                     return (
                       <MatchRow
                         key={`${m.line}:${m.column}`}
-                        match={m}
+                        block={block}
                         index={index}
                         selected={index === cursor}
                         span={spanOf(m)}
@@ -287,29 +297,21 @@ export function SearchPanel() {
   );
 }
 
-/** One match with the lines around it, the matched text highlighted; wraps instead of cutting off. */
+/** One block: a match with the lines around it, the matched text highlighted; wraps instead of cutting off. */
 function MatchRow({
-  match,
+  block,
   index,
   selected,
   span,
   onOpen,
 }: {
-  match: GitSearchMatch;
+  block: Block;
   index: number;
   selected: boolean;
   span: { start: number; length: number };
   onOpen: () => void;
 }) {
-  const rows = [
-    ...match.before.map((text, i) => ({
-      line: match.line - match.before.length + i,
-      text,
-      hit: false,
-    })),
-    { line: match.line, text: match.text, hit: true },
-    ...match.after.map((text, i) => ({ line: match.line + 1 + i, text, hit: false })),
-  ];
+  const { rows, gap } = block;
   // Drop the indentation the lines share, so the code starts at the left.
   const indent = Math.min(
     ...rows.filter((r) => r.text.trim()).map((r) => /^[ \t]*/.exec(r.text)![0].length),
@@ -317,15 +319,28 @@ function MatchRow({
   const cut = Number.isFinite(indent) ? indent : 0;
   return (
     <li>
+      {gap !== null && gap > 0 && (
+        <div
+          aria-hidden
+          className="mx-2 my-0.5 flex items-center gap-2 text-2xs text-fg-subtle/70 select-none"
+        >
+          <span className="h-px flex-1 border-t border-dashed border-border" />
+          {gap} line{gap === 1 ? '' : 's'}
+          <span className="h-px flex-1 border-t border-dashed border-border" />
+        </div>
+      )}
       <button
         type="button"
         data-match={index}
         aria-current={selected ? 'true' : undefined}
         onClick={onOpen}
         className={cn(
-          'flex w-full flex-col py-0.5 pr-2 text-left font-mono text-2xs',
-          rows.length > 1 && 'border-b border-border/40 py-1',
-          selected ? 'bg-accent-muted' : 'hover:bg-surface-hover',
+          'flex w-full flex-col border-l-2 py-0.5 pr-2 text-left font-mono text-2xs',
+          // Blocks that follow on directly still get a line between them.
+          gap === 0 && 'shadow-[inset_0_1px_0_var(--border-strong)]',
+          selected
+            ? 'border-accent bg-accent-muted'
+            : 'border-transparent hover:border-border-strong hover:bg-surface-hover',
         )}
       >
         {rows.map((r) => {
@@ -333,7 +348,10 @@ function MatchRow({
           const shift = r.text.slice(0, cut).length;
           const start = Math.max(0, span.start - shift);
           return (
-            <span key={r.line} className="flex gap-2">
+            <span
+              key={`${r.line}:${r.hit}`}
+              className={cn('flex gap-2', r.hit && rows.length > 1 && 'bg-warning-muted/40')}
+            >
               <span
                 className={cn(
                   'w-9 shrink-0 text-right tabular-nums select-none',

@@ -1,11 +1,13 @@
 import { Compass } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
-import { DEFAULT_WORKSPACE, workspacePath } from '@/app/paths';
+import { MODULE_HOME } from '@/app/modules';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
+import { useNames } from '@/lib/names';
 
 export function NotFoundPage() {
   const { pathname } = useLocation();
+  const n = useNames();
   return (
     <div className="flex min-h-full items-center justify-center">
       <EmptyState
@@ -18,7 +20,7 @@ export function NotFoundPage() {
         }
         actions={
           <Button variant="primary" asChild>
-            <Link to={workspacePath(DEFAULT_WORKSPACE)}>Go to Overview</Link>
+            <Link to={MODULE_HOME.friday}>Go to {n.module('friday')}</Link>
           </Button>
         }
       />

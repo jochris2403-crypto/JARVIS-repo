@@ -1,4 +1,5 @@
-import type { DatabaseSchema } from '@jarvis/shared';
+import { getEngine, type DatabaseSchema } from '@jarvis/shared';
+import { useActiveEngine } from '@/hooks/use-module-nav';
 import { useMemo } from 'react';
 import type { TableDegree } from './metrics';
 
@@ -8,7 +9,7 @@ const MAX_NODES = 12;
 /**
  * A small picture of how the most connected tables reference each other: tables on
  * a circle (larger dot = more relationships), one line per declared foreign key
- * between two of them. The full, editable diagram is the Relationship Designer.
+ * between two of them. The full, editable diagram is the Holomap.
  */
 export function RelationshipMap({
   schema,
@@ -17,6 +18,7 @@ export function RelationshipMap({
   schema: DatabaseSchema;
   degrees: TableDegree[];
 }) {
+  const noun = getEngine(useActiveEngine()).databaseNoun;
   const layout = useMemo(() => {
     const nodes = degrees.slice(0, MAX_NODES);
     const cx = SIZE.width / 2;
@@ -52,7 +54,7 @@ export function RelationshipMap({
     return (
       <p className="py-6 text-center text-xs text-fg-muted">
         {layout.nodes.length === 0
-          ? 'No foreign-key relationships are declared in this database.'
+          ? `No foreign-key relationships are declared in this ${noun}.`
           : 'Only one table takes part in relationships.'}
       </p>
     );

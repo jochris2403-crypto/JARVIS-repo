@@ -43,9 +43,15 @@ import {
   useFridayStore,
   type Buffer,
 } from './friday-store';
+import { formatBytes, hasTextPreview, previewKind } from './binary-preview';
+import { BinaryViewer, ImageViewer } from './binary-viewer';
 import { formatterFor, formatView } from './extensions/format';
 import { useExtensionsStore } from './extensions/extensions-store';
 import { shortcutHint } from './shortcuts';
+import { Breadcrumbs } from './ide/breadcrumbs';
+import { EditorMenu } from './ide/editor-menu';
+import { MarkdownBar, MarkdownPreview } from './ide/markdown-preview';
+import { useMarkdownView } from './ide/use-markdown-view';
 
 const fileName = (path: string) => path.split('/').pop() ?? path;
 
@@ -67,8 +73,11 @@ export function EditorPane({
   const active = single ? bufferId : tabs.active;
   const buffer = useFridayStore((s) => (active ? s.buffers[active] : undefined));
   const [closing, setClosing] = useState<string | null>(null);
+  /** Text files shown rendered (SVG), by buffer. */
+  const [previewing, setPreviewing] = useState<Record<string, string>>({});
   const ensureLoaded = useFridayStore((s) => s.ensureLoaded);
   const status = buffer?.status;
+  const markdown = useMarkdownView(buffer);
   useEffect(() => {
     if (active) ensureLoaded(active);
   }, [active, status, ensureLoaded]);
@@ -81,20 +90,56 @@ export function EditorPane({
         <TabBar tabs={tabs.tabs} active={active} onClose={(id) => setClosing(id)} />
       )}
       {buffer && buffer.status === 'ready' && <BufferBanners buffer={buffer} />}
+      {buffer && buffer.status === 'ready' && !buffer.binary && hasTextPreview(buffer.path) && (
+        <PreviewToggle
+          on={buffer.id in previewing}
+          onChange={(on) =>
+            setPreviewing(({ [buffer.id]: _dropped, ...rest }) =>
+              on
+                ? { ...rest, [buffer.id]: editorStates.get(buffer.id)?.doc.toString() ?? '' }
+                : rest,
+            )
+          }
+        />
+      )}
+      {buffer && markdown && <MarkdownBar buffer={buffer} view={markdown} />}
       {buffer && buffer.status === 'ready' && <ConflictBar buffer={buffer} />}
-      <div className="relative min-h-0 flex-1">
-        <EditorHost bufferId={buffer?.status === 'ready' ? buffer.id : null} />
-        {!buffer && (empty ?? <Welcome />)}
-        {buffer?.status === 'loading' && (
-          <Overlay>
-            <Spinner className="size-3.5" /> Opening {buffer.path}…
-          </Overlay>
-        )}
-        {buffer?.status === 'error' && (
-          <Overlay>
-            <span className="text-danger">{buffer.error}</span>
-          </Overlay>
-        )}
+      {buffer && buffer.status === 'ready' && !single && <Breadcrumbs buffer={buffer} />}
+      <div className="flex min-h-0 flex-1">
+        <div className="relative min-h-0 min-w-0 flex-1">
+          <EditorHost bufferId={buffer?.status === 'ready' && !buffer.binary ? buffer.id : null} />
+          {buffer?.status === 'ready' && buffer.binary && (
+            <BinaryViewer
+              key={buffer.id}
+              target={buffer.target}
+              path={buffer.path}
+              size={buffer.size}
+              version={buffer.hash}
+            />
+          )}
+          {buffer?.status === 'ready' && !buffer.binary && buffer.id in previewing && (
+            <div className="absolute inset-0 flex flex-col bg-bg">
+              <ImageViewer
+                src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewing[buffer.id]!)}`}
+                name={fileName(buffer.path)}
+                size={0}
+              />
+            </div>
+          )}
+          {buffer && markdown === 'preview' && <MarkdownPreview buffer={buffer} full />}
+          {!buffer && (empty ?? <Welcome />)}
+          {buffer?.status === 'loading' && (
+            <Overlay>
+              <Spinner className="size-3.5" /> Opening {buffer.path}…
+            </Overlay>
+          )}
+          {buffer?.status === 'error' && (
+            <Overlay>
+              <span className="text-danger">{buffer.error}</span>
+            </Overlay>
+          )}
+        </div>
+        {buffer && markdown === 'split' && <MarkdownPreview buffer={buffer} full={false} />}
       </div>
       <StatusLine buffer={buffer} />
       {!single && <CloseDialog id={closing} onDone={() => setClosing(null)} />}
@@ -146,62 +191,67 @@ function TabBar({
   const requestClose = (id: string) => {
     if (!close(id)) onClose(id);
   };
-  if (!tabs.length) return <div className="h-8 shrink-0 border-b border-border bg-surface" />;
+  if (!tabs.length) {
+    return (
+      <div className="flex h-8 shrink-0 justify-end border-b border-border bg-surface">
+        <EditorMenu />
+      </div>
+    );
+  }
   return (
-    <div
-      role="tablist"
-      aria-label="Open files"
-      className="flex h-8 shrink-0 overflow-x-auto border-b border-border bg-surface"
-    >
-      {tabs.map((id) => {
-        const b = buffers[id];
-        if (!b) return null;
-        const selected = id === active;
-        return (
-          <div
-            key={id}
-            role="tab"
-            aria-selected={selected}
-            title={id === previewId ? `${b.path} — preview (double-click to keep)` : b.path}
-            tabIndex={selected ? 0 : -1}
-            onClick={() => setActive(id)}
-            onDoubleClick={() => keepTab(id)}
-            onAuxClick={(e) => {
-              if (e.button === 1) requestClose(id);
-            }}
-            className={cn(
-              'group flex max-w-56 shrink-0 items-center gap-1.5 border-r border-border pr-1 pl-3 text-xs',
-              selected
-                ? 'bg-bg text-fg shadow-[inset_0_2px_0_var(--accent)]'
-                : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
-            )}
-          >
-            <span
+    <div className="flex h-8 shrink-0 border-b border-border bg-surface">
+      <div role="tablist" aria-label="Open files" className="flex min-w-0 flex-1 overflow-x-auto">
+        {tabs.map((id) => {
+          const b = buffers[id];
+          if (!b) return null;
+          const selected = id === active;
+          return (
+            <div
+              key={id}
+              role="tab"
+              aria-selected={selected}
+              title={id === previewId ? `${b.path} — preview (double-click to keep)` : b.path}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => setActive(id)}
+              onDoubleClick={() => keepTab(id)}
+              onAuxClick={(e) => {
+                if (e.button === 1) requestClose(id);
+              }}
               className={cn(
-                'truncate',
-                conflicted.has(b.path) && 'text-danger',
-                id === previewId && 'italic',
+                'group flex max-w-56 shrink-0 items-center gap-1.5 border-r border-border pr-1 pl-3 text-xs',
+                selected
+                  ? 'bg-bg text-fg shadow-[inset_0_2px_0_var(--accent)]'
+                  : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
               )}
             >
-              {fileName(b.path)}
-            </span>
-            <button
-              type="button"
-              aria-label={b.dirty ? `Close ${b.path} (unsaved)` : `Close ${b.path}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                requestClose(id);
-              }}
-              className="flex size-5 items-center justify-center rounded-sm hover:bg-surface-active"
-            >
-              {b.dirty ? (
-                <span className="size-2 rounded-full bg-fg-muted group-hover:hidden" />
-              ) : null}
-              <X className={cn('size-3', b.dirty && 'hidden group-hover:block')} />
-            </button>
-          </div>
-        );
-      })}
+              <span
+                className={cn(
+                  'truncate',
+                  conflicted.has(b.path) && 'text-danger',
+                  id === previewId && 'italic',
+                )}
+              >
+                {fileName(b.path)}
+              </span>
+              <button
+                type="button"
+                aria-label={b.dirty ? `Close ${b.path} (unsaved)` : `Close ${b.path}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  requestClose(id);
+                }}
+                className="flex size-5 items-center justify-center rounded-sm hover:bg-surface-active"
+              >
+                {b.dirty ? (
+                  <span className="size-2 rounded-full bg-fg-muted group-hover:hidden" />
+                ) : null}
+                <X className={cn('size-3', b.dirty && 'hidden group-hover:block')} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <EditorMenu />
     </div>
   );
 }
@@ -269,13 +319,7 @@ function BufferBanners({ buffer }: { buffer: Buffer }) {
   const keepMine = useFridayStore((s) => s.keepMine);
   const save = useFridayStore((s) => s.save);
   const close = useFridayStore((s) => s.close);
-  if (buffer.binary) {
-    return (
-      <Banner tone="muted" icon={Lock}>
-        Binary file — shown read-only.
-      </Banner>
-    );
-  }
+  if (buffer.binary) return null;
   if (!buffer.utf8) {
     return (
       <Banner tone="muted" icon={Lock}>
@@ -311,6 +355,31 @@ function BufferBanners({ buffer }: { buffer: Buffer }) {
     );
   }
   return null;
+}
+
+/** Switches an SVG between its code and the rendered image (of the text being edited). */
+function PreviewToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="flex h-7 shrink-0 items-center gap-1 border-b border-border bg-surface px-2 text-2xs">
+      <span className="mr-1 text-fg-subtle">View</span>
+      <Button
+        size="xs"
+        variant={on ? 'ghost' : 'secondary'}
+        aria-pressed={!on}
+        onClick={() => onChange(false)}
+      >
+        Code
+      </Button>
+      <Button
+        size="xs"
+        variant={on ? 'secondary' : 'ghost'}
+        aria-pressed={on}
+        onClick={() => onChange(true)}
+      >
+        Preview
+      </Button>
+    </div>
+  );
 }
 
 function Banner({
@@ -463,6 +532,28 @@ function StatusLine({ buffer }: { buffer: Buffer | undefined }) {
       className="flex h-6 shrink-0 items-center gap-4 border-t border-border bg-surface px-3 font-mono text-2xs text-fg-muted"
     >
       <span className="truncate">{buffer.path}</span>
+      {buffer.binary ? (
+        // No text cursor, line endings or encoding to report for a binary file.
+        <span className="ml-auto">
+          {formatBytes(buffer.size)} ·{' '}
+          {previewKind(buffer.path) === 'hex' ? 'binary' : previewKind(buffer.path)}
+        </span>
+      ) : (
+        <TextStatus buffer={buffer} cursor={cursor} />
+      )}
+    </div>
+  );
+}
+
+function TextStatus({
+  buffer,
+  cursor,
+}: {
+  buffer: Buffer;
+  cursor: { line: number; column: number; selected: number };
+}) {
+  return (
+    <>
       {buffer.dirty && <span className="text-warning">● unsaved</span>}
       <span className="ml-auto">
         Ln {cursor.line}, Col {cursor.column}
@@ -475,7 +566,7 @@ function StatusLine({ buffer }: { buffer: Buffer | undefined }) {
         {buffer.utf8 ? 'UTF-8' : 'not UTF-8'}
         {buffer.bom ? ' with BOM' : ''}
       </span>
-    </div>
+    </>
   );
 }
 

@@ -66,8 +66,8 @@ export function DefinitionPanel({ object }: { object: ObjectRef }) {
       <div className="flex items-start gap-2.5 p-4 text-xs text-fg-muted">
         <EyeOff className="mt-0.5 size-4 shrink-0 text-fg-subtle" />
         <p>
-          MySQL does not show this definition to the account JARVIS is connected as. Viewing another
-          account's routines and triggers needs the{' '}
+          MySQL does not show this definition to the account S.T.A.R.K. is connected as. Viewing
+          another account's routines and triggers needs the{' '}
           <span className="font-mono text-fg">SHOW_ROUTINE</span> or{' '}
           <span className="font-mono text-fg">TRIGGER</span> privilege (views need{' '}
           <span className="font-mono text-fg">SHOW VIEW</span>).

@@ -6,7 +6,7 @@ import { useQueryStore } from '@/stores/query-store';
 import { useSqlStore } from '@/stores/sql-store';
 import { useSavedStore } from './saved-store';
 
-/** Query Builder header buttons: save the query on screen, and open the history. */
+/** Workshop header buttons (Build and SQL modes): save the query on screen, and open the history. */
 export function QueryLibraryActions() {
   const canSave = useSqlStore((s) => (s.mode === 'sql' ? s.text.trim() !== '' : null));
   const hasTables = useQueryStore((s) => s.builder.tables.length > 0);

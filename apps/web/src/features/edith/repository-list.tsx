@@ -21,6 +21,7 @@ import { errorMessage } from '@/lib/errors';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { useEdithStore } from './edith-store';
+import { ActorName } from '@/components/names';
 
 /** Sidebar header action: add a repository. */
 export function AddRepositoryButton() {
@@ -181,7 +182,7 @@ export function RepositoryList() {
         title={`Remove ${removing?.name ?? ''} from the list?`}
         description={
           <>
-            E.D.I.T.H. forgets this repository. The folder{' '}
+            <ActorName id="edith" /> forgets this repository. The folder{' '}
             <code className="font-mono text-fg">{removing?.path}</code> and everything in it stay
             exactly as they are.
           </>

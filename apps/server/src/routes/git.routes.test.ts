@@ -9,6 +9,7 @@ import {
   gitJobSchema,
   gitLogSchema,
   gitRefsSchema,
+  gitBrowseResultSchema,
   gitRepoSchema,
   gitStatusSchema,
   type GitStatus,
@@ -85,12 +86,77 @@ describe('E.D.I.T.H. repositories', () => {
     expect(fs.existsSync(path.join(dir, '.git'))).toBe(true);
   });
 
-  it('refuses a folder that is not a repository unless asked to init one', async () => {
+  it('opens a plain folder without running git init; init only when asked', async () => {
     const dir = track(scratchDir());
-    const { body } = await request(ctx.app).post('/api/git/repos').send({ path: dir }).expect(400);
-    expect(body.error.details.reason).toBe('not-a-repo');
-    await request(ctx.app).post('/api/git/repos').send({ path: dir, init: true }).expect(201);
-    expect(fs.existsSync(path.join(dir, '.git'))).toBe(true);
+    const { body } = await request(ctx.app).post('/api/git/repos').send({ path: dir }).expect(201);
+    expect(gitRepoSchema.parse(body)).toMatchObject({ path: fs.realpathSync(dir), git: false });
+    expect(fs.existsSync(path.join(dir, '.git'))).toBe(false);
+    // "New folder" creates the folder, still without git.
+    const fresh = path.join(track(scratchDir()), 'new-workspace');
+    const created = await request(ctx.app)
+      .post('/api/git/repos')
+      .send({ path: fresh, create: true })
+      .expect(201);
+    expect(created.body.git).toBe(false);
+    expect(fs.existsSync(path.join(fresh, '.git'))).toBe(false);
+    // E.D.I.T.H.'s "New repository" still runs git init.
+    const repoDir = track(scratchDir());
+    const inited = await request(ctx.app)
+      .post('/api/git/repos')
+      .send({ path: repoDir, init: true })
+      .expect(201);
+    expect(inited.body.git).toBe(true);
+    expect(fs.existsSync(path.join(repoDir, '.git'))).toBe(true);
+  });
+
+  it('a plain folder: files list nested repositories (with their .gitignore), saves work, git is refused', async () => {
+    const dir = track(scratchDir());
+    write(dir, 'notes.txt', 'needle in the workspace\n');
+    write(dir, 'node_modules/x/index.js', 'needle skipped\n');
+    const project = path.join(dir, 'Contacts');
+    fs.mkdirSync(project);
+    git(project, 'init', '-q');
+    write(project, '.gitignore', 'build/\n');
+    write(project, 'source/App.java', 'class App { /* needle */ }\n');
+    write(project, 'build/out.class', 'needle ignored\n');
+    write(dir, 'deployment/Contacts/server.xml', '<server/>\n');
+    const id = await addRepo(dir);
+
+    const nested = (await request(ctx.app).get(`/api/git/repos/${id}/nested`).expect(200)).body as {
+      name: string;
+      repoId: string | null;
+    }[];
+    expect(nested.map((n) => [n.name, n.repoId])).toEqual([['Contacts', null]]);
+    const files = gitFileListSchema.parse(
+      (await request(ctx.app).get(`/api/git/repos/${id}/files`).expect(200)).body,
+    );
+    expect(files.files).toEqual([
+      'Contacts/.gitignore',
+      'Contacts/source/App.java',
+      'deployment/Contacts/server.xml',
+      'notes.txt',
+    ]);
+
+    const found = gitSearchResultSchema.parse(
+      (await request(ctx.app).get(`/api/git/repos/${id}/search?q=needle`).expect(200)).body,
+    );
+    expect(found.matches.map((m) => m.path).sort()).toEqual([
+      'Contacts/source/App.java',
+      'notes.txt',
+    ]);
+
+    const saved = await request(ctx.app)
+      .put(`/api/git/repos/${id}/file`)
+      .send({ path: 'Contacts/source/App.java', content: 'class App {}\n' })
+      .expect(200);
+    expect(gitFileSaveResultSchema.parse(saved.body).status.entries).toEqual([]);
+    expect(fs.readFileSync(path.join(project, 'source/App.java'), 'utf8')).toBe('class App {}\n');
+
+    expect((await status(id)).branch).toBeNull();
+    const log = await request(ctx.app).get(`/api/git/repos/${id}/log`).expect(400);
+    expect(log.body.error.details.reason).toBe('not-a-repo');
+    expect(log.body.error.message).toMatch(/Git is not initialised/);
+    expect(fs.existsSync(path.join(dir, '.git'))).toBe(false);
   });
 
   it('rejects relative paths and option-like URLs', async () => {
@@ -103,6 +169,66 @@ describe('E.D.I.T.H. repositories', () => {
       .post('/api/git/repos/clone')
       .send({ url: 'ext::sh -c touch', path: '/tmp/x' })
       .expect(422);
+  });
+});
+
+describe('browsing folders to open', () => {
+  it('lists the folders inside one folder, never files, and marks repositories', async () => {
+    const root = track(scratchDir());
+    fs.mkdirSync(path.join(root, 'plain'));
+    fs.mkdirSync(path.join(root, 'Project'));
+    git(path.join(root, 'Project'), 'init', '-q');
+    fs.mkdirSync(path.join(root, '.hidden'));
+    fs.writeFileSync(path.join(root, 'secret.txt'), 'never listed');
+    const { body } = await request(ctx.app)
+      .get(`/api/git/browse?path=${encodeURIComponent(root)}`)
+      .expect(200);
+    const result = gitBrowseResultSchema.parse(body);
+    expect(result.path).toBe(path.resolve(root));
+    expect(result.parent).toBe(path.dirname(path.resolve(root)));
+    expect(result.git).toBe(false);
+    expect(result.unreadable).toBe(false);
+    expect(result.entries.map((e) => [e.name, e.git])).toEqual([
+      ['plain', false],
+      ['Project', true],
+    ]);
+    expect(JSON.stringify(body)).not.toContain('secret');
+
+    const shown = await request(ctx.app)
+      .get(`/api/git/browse?path=${encodeURIComponent(root)}&hidden=1`)
+      .expect(200);
+    expect(gitBrowseResultSchema.parse(shown.body).entries.map((e) => e.name)).toContain('.hidden');
+  });
+
+  it('starts at home, refuses relative paths and files, and reports an unreadable folder', async () => {
+    const home = gitBrowseResultSchema.parse(
+      (await request(ctx.app).get('/api/git/browse').expect(200)).body,
+    );
+    expect(home.path).toBe(home.home);
+    await request(ctx.app).get('/api/git/browse?path=relative/dir').expect(400);
+    const root = track(scratchDir());
+    fs.writeFileSync(path.join(root, 'file.txt'), 'x');
+    await request(ctx.app)
+      .get(`/api/git/browse?path=${encodeURIComponent(path.join(root, 'file.txt'))}`)
+      .expect(404);
+    // Normalised: `..` resolves before reading.
+    const up = await request(ctx.app)
+      .get(`/api/git/browse?path=${encodeURIComponent(`${root}/sub/..`)}`)
+      .expect(200);
+    expect(gitBrowseResultSchema.parse(up.body).path).toBe(root);
+
+    const locked = path.join(root, 'locked');
+    fs.mkdirSync(locked);
+    fs.chmodSync(locked, 0o000);
+    try {
+      if (process.getuid?.() === 0) return; // root reads everything
+      const { body } = await request(ctx.app)
+        .get(`/api/git/browse?path=${encodeURIComponent(locked)}`)
+        .expect(200);
+      expect(gitBrowseResultSchema.parse(body)).toMatchObject({ unreadable: true, entries: [] });
+    } finally {
+      fs.chmodSync(locked, 0o755);
+    }
   });
 });
 
@@ -280,6 +406,35 @@ describe('status, staging and commits', () => {
       .get(`/api/git/repos/${id}/file?path=README.md`)
       .expect(200);
     expect(body.content).toContain('line 2');
+  });
+});
+
+describe('raw file bytes', () => {
+  it('serves a file with its content type, and refuses paths outside the tree', async () => {
+    const dir = track(seededRepo());
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+    fs.writeFileSync(path.join(dir, 'logo.png'), png);
+    fs.writeFileSync(path.join(dir, 'blob.bin'), Buffer.from([0, 1, 2, 255]));
+    const id = await addRepo(dir);
+
+    const res = await request(ctx.app)
+      .get(`/api/git/repos/${id}/raw?path=logo.png`)
+      .buffer(true)
+      .parse((r, done) => {
+        const chunks: Buffer[] = [];
+        r.on('data', (c: Buffer) => chunks.push(c));
+        r.on('end', () => done(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect(res.headers['content-type']).toBe('image/png');
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['content-security-policy']).toContain('sandbox');
+    expect(Buffer.compare(res.body as Buffer, png)).toBe(0);
+
+    const bin = await request(ctx.app).get(`/api/git/repos/${id}/raw?path=blob.bin`).expect(200);
+    expect(bin.headers['content-type']).toBe('application/octet-stream');
+    await request(ctx.app).get(`/api/git/repos/${id}/raw?path=../../etc/passwd`).expect(400);
+    await request(ctx.app).get(`/api/git/repos/${id}/raw?path=missing.png`).expect(404);
   });
 });
 

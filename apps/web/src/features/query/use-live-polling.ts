@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useQueryStore } from '@/stores/query-store';
 
 /**
- * Runs Live mode while the Query Builder is on screen: re-runs the last query every
+ * Runs Live mode while the Workshop's Build mode is on screen: re-runs the last query every
  * interval, one run at a time (the next waits for the previous to finish), paused while
  * the browser tab is hidden. Leaving the workspace stops it; Live stays switched on and
  * resumes on return.

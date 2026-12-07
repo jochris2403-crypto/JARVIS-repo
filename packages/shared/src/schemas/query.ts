@@ -16,8 +16,10 @@ import {
   type ScalarFunction,
   type WindowFunction,
 } from './query-functions.js';
+import { cqlPageStateSchema, cqlQueryOptionsSchema } from './cql-query.js';
 
 export * from './query-functions.js';
+export * from './cql-query.js';
 
 /*
  * The visual query builder never sends SQL. It sends a QuerySpec — a typed
@@ -512,6 +514,8 @@ export const querySpecSchema = z.object({
     .array(z.object({ all: z.boolean(), query: selectCoreSchema }))
     .max(QUERY_MAX_UNION_PARTS)
     .optional(),
+  /** Cassandra only: WHERE relations, CQL selectors, ALLOW FILTERING and limits (cql-query.ts). */
+  cql: cqlQueryOptionsSchema.optional(),
 });
 export type QuerySpec = z.infer<typeof querySpecSchema>;
 
@@ -528,6 +532,8 @@ export const queryExecuteRequestSchema = z.object({
   query: querySpecSchema,
   /** Client-generated id, used to cancel the run. */
   executionId: z.uuid(),
+  /** Cassandra: continue from the previous page's `pageState`. */
+  pageState: cqlPageStateSchema.optional(),
 });
 
 /** A result cell. Binary data is summarised rather than sent in full. */
@@ -558,6 +564,8 @@ export const queryResultSchema = z.object({
   durationMs: z.number(),
   limit: z.number(),
   offset: z.number(),
+  /** Cassandra: where the next page continues; null when this was the last page. */
+  pageState: z.string().nullable().optional(),
 });
 export type QueryResult = z.infer<typeof queryResultSchema>;
 
@@ -565,7 +573,8 @@ export const queryCancelResponseSchema = z.object({ cancelled: z.boolean() });
 
 /** Most rows one export writes. */
 export const EXPORT_MAX_ROWS = 1_000_000;
-export const EXPORT_FORMATS = ['csv', 'json'] as const;
+/** `sql` (INSERT statements) is offered for PostgreSQL connections. */
+export const EXPORT_FORMATS = ['csv', 'json', 'sql'] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 /**

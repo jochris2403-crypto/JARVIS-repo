@@ -34,6 +34,7 @@ import {
   type TableNode,
   type UnionNode,
 } from './model';
+import { normalizeCql } from './cql-model';
 
 /*
  * Reading a builder state that was stored (saved queries, history) and may come
@@ -258,6 +259,7 @@ function state(v: unknown): BuilderState {
       all: bool(u.all, true),
       query: state(u.query),
     })),
+    ...(isObj(o.cql) ? { cql: normalizeCql(o.cql) } : {}),
   };
 }
 

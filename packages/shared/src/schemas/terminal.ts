@@ -15,6 +15,8 @@ export const terminalSessionSchema = z.object({
   createdAt: z.string(),
   /** Set once the shell has exited. */
   exitCode: z.number().nullable(),
+  /** A task's name: the session runs that command instead of a shell. */
+  title: z.string().optional(),
 });
 export type TerminalSession = z.infer<typeof terminalSessionSchema>;
 

@@ -5,6 +5,7 @@ import { EdithWorkspace } from '@/app/lazy-workspaces';
 import { WorkspaceErrorBoundary } from '@/components/layout/workspace-error-boundary';
 import { Spinner } from '@/components/ui/spinner';
 import { NotFoundPage } from './not-found-page';
+import { names } from '@/lib/names';
 
 /** Routes `/edith/:view` to the Git module. It needs a repository, not a MySQL connection. */
 export function EdithPage() {
@@ -15,7 +16,7 @@ export function EdithPage() {
       <Suspense
         fallback={
           <div className="flex h-full items-center justify-center gap-2 text-xs text-fg-muted">
-            <Spinner /> Loading E.D.I.T.H.…
+            <Spinner /> Loading {names().module('edith')}…
           </div>
         }
       >

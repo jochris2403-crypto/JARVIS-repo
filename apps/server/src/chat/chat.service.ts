@@ -1,94 +1,55 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import {
-  CHAT_AGENT_VERSION,
-  type ChatEvent,
-  type ChatServerMessage,
-  type ChatStatus,
-  type ChatTarget,
+import type {
+  ChatAgentId,
+  ChatAttachment,
+  ChatChangeAction,
+  ChatEvent,
+  ChatServerMessage,
+  ChatStatus,
+  ChatTarget,
 } from '@jarvis/shared';
 import { AppError } from '../errors/app-error.js';
-import { diffOf } from '../ide/claude-ide.js';
 import type { Logger } from '../lib/logger.js';
-import { npmCommand } from '../lib/npm.js';
-import type { EncryptedSecret, SecretBox } from '../security/secret-box.js';
 import type { GitService } from '../services/git.service.js';
-import { shellEnv } from '../services/terminal.service.js';
+import { ChangeTracker } from './change-tracker.js';
+import { AgentLocator } from './cli-agents.js';
 
-const PACKAGE = '@anthropic-ai/claude-agent-sdk';
-const KEY_FILE = 'anthropic-key.json';
-const KEY_CONTEXT = 'anthropic-api-key';
 const MAX_EVENTS = 4000;
 const MAX_CONVERSATIONS = 12;
 const MAX_OUTPUT = 6000;
-const MAX_DIFF_FILE = 2 * 1024 * 1024;
-
-/* The small part of the Agent SDK this service uses, typed here because the
- * package is downloaded at run time rather than installed with JARVIS. */
-type SdkUserMessage = {
-  type: 'user';
-  message: { role: 'user'; content: string };
-  parent_tool_use_id: null;
-  session_id: string;
-};
-type PermissionResult =
-  | { behavior: 'allow'; updatedInput: Record<string, unknown>; updatedPermissions?: unknown[] }
-  | { behavior: 'deny'; message: string };
-export type CanUseTool = (
-  toolName: string,
-  input: Record<string, unknown>,
-  options: { signal: AbortSignal; suggestions?: unknown[]; title?: string },
-) => Promise<PermissionResult>;
-export interface AgentQuery extends AsyncIterable<Record<string, unknown>> {
-  interrupt(): Promise<unknown>;
-  setModel(model?: string): Promise<void>;
-  close(): void;
-}
-export interface AgentOptions {
-  cwd: string;
-  model: string;
-  env: Record<string, string | undefined>;
-  canUseTool: CanUseTool;
-  includePartialMessages: boolean;
-  settingSources: string[];
-  systemPrompt: { type: 'preset'; preset: 'claude_code'; append: string };
-  permissionMode: 'default';
-  abortController: AbortController;
-}
-export interface AgentSdk {
-  query(params: { prompt: AsyncIterable<SdkUserMessage>; options: AgentOptions }): AgentQuery;
-}
+/** Earlier turns repeated to an agent that cannot resume a session (Copilot CLI). */
+const RECAP_TURNS = 6;
+const RECAP_CHARS = 4000;
+/** Tools whose result means files may have changed. */
+const WRITING_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash']);
 
 export interface ChatServiceOptions {
   enabled: boolean;
   reason?: string;
-  /** The agent is downloaded to `<dataDir>/claude-agent`; the key is kept beside it. */
+  /** Snapshots of each conversation's folder live in `<dataDir>/chat`. */
   dataDir: string;
-  secretBox: SecretBox;
   git: GitService;
   logger: Logger;
-  /** The server's environment (for ANTHROPIC_API_KEY). */
+  /** The server's environment: PATH, and STARK_CHAT_*_BIN to point at other binaries. */
   env?: NodeJS.ProcessEnv;
-  /** For tests: the SDK instead of the downloaded package. */
-  loadSdk?: () => Promise<AgentSdk>;
-  /** For tests: how a key is checked with Anthropic. Throws when refused. */
-  verifyKey?: (apiKey: string) => Promise<void>;
+  /** Moves a file to the Trash (undoing a file the agent created). */
+  trash: (file: string) => void;
 }
 
 const APPEND_PROMPT = [
-  'You are Claude, the coding assistant inside F.R.I.D.A.Y., the code editor of the STARK web IDE.',
-  'When you refer to yourself, say Claude.',
+  'You are working inside F.R.I.D.A.Y., the code editor of the STARK web IDE.',
   'The user reads your replies in a chat panel next to their editor, rendered as Markdown.',
+  'Edit files directly with your tools: the editor shows each change and the user keeps or undoes it.',
   'Refer to files by their path relative to the working directory.',
 ].join(' ');
 const MAX_INSTRUCTIONS = 40_000;
 
 /**
  * The prompt addition for one folder: ours, plus the repository's CLAUDE.md read as
- * plain text. The repository's own settings files are not loaded (see `start`).
+ * plain text (the CLI runs without the repository's own settings files).
  */
 export function promptFor(cwd: string): string {
   let instructions = '';
@@ -108,223 +69,139 @@ export function promptFor(cwd: string): string {
     : APPEND_PROMPT;
 }
 
+/** A path from the browser, made absolute inside the folder; anything outside is refused. */
+export function insideFolder(cwd: string, rel: string): string {
+  const abs = path.resolve(cwd, rel);
+  const back = path.relative(cwd, abs);
+  if (back === '' || back.startsWith('..') || path.isAbsolute(back)) {
+    throw new AppError('BAD_REQUEST', `${rel} is not a file in this folder`);
+  }
+  return abs;
+}
+
+const fence = (text: string) => {
+  // A fence longer than any run of backticks inside.
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  return '`'.repeat(longest + 1);
+};
+
 /**
- * Claude chat for F.R.I.D.A.Y.: Anthropic's Claude Agent SDK, run by the server in
- * the chosen repository. The SDK (about 360 MB with its agent binary) is downloaded
- * on request. It signs in only with the API key the user connected (or the server's
- * ANTHROPIC_API_KEY) and never with a claude.ai login found on the machine.
+ * The message the agent gets: what the user typed, then what they attached from the
+ * editor, with each file's absolute path and the selected code itself.
+ */
+export function buildPrompt(
+  text: string,
+  attachments: ChatAttachment[],
+  cwd: string,
+): { prompt: string; labels: string[] } {
+  if (attachments.length === 0) return { prompt: text, labels: [] };
+  const parts: string[] = [];
+  const labels: string[] = [];
+  for (const a of attachments) {
+    const abs = insideFolder(cwd, a.path);
+    if (a.kind === 'file') {
+      labels.push(a.path);
+      if (a.content !== undefined) {
+        const f = fence(a.content);
+        parts.push(
+          `File: ${abs}\n(It has unsaved changes in the editor; this is the editor's text, not what is on disk.)\n${f}\n${a.content}\n${f}`,
+        );
+      } else {
+        parts.push(`File: ${abs}`);
+      }
+    } else {
+      const lines =
+        a.fromLine === a.toLine ? `line ${a.fromLine}` : `lines ${a.fromLine}-${a.toLine}`;
+      labels.push(`${a.path}:${a.fromLine}${a.toLine !== a.fromLine ? `-${a.toLine}` : ''}`);
+      const f = fence(a.text);
+      parts.push(`Selection from ${abs}, ${lines}:\n${f}${a.language ?? ''}\n${a.text}\n${f}`);
+    }
+  }
+  return {
+    prompt: `${text}\n\n<attached-context>\nThe user attached this from the editor:\n\n${parts.join('\n\n')}\n</attached-context>`,
+    labels,
+  };
+}
+
+/**
+ * The chat panel of F.R.I.D.A.Y.: runs the coding agent CLI the user set up (Claude
+ * Code or GitHub Copilot CLI), signed in with the user's own account, in the folder.
+ * The agent edits files itself; every change it makes waits to be kept or undone.
  */
 export class ChatService {
-  private readonly dir: string;
-  private installing = false;
-  private installError: string | null = null;
-  private sdk: Promise<AgentSdk> | null = null;
+  readonly agents: AgentLocator;
   private readonly conversations = new Map<string, Conversation>();
 
   constructor(private readonly options: ChatServiceOptions) {
-    this.dir = path.join(options.dataDir, 'claude-agent');
+    this.agents = new AgentLocator({ env: options.env });
   }
 
-  private get packageDir() {
-    return path.join(this.dir, 'node_modules', ...PACKAGE.split('/'));
-  }
-
-  private installedVersion(): string | null {
-    try {
-      const pkg = path.join(this.packageDir, 'package.json');
-      return (JSON.parse(fs.readFileSync(pkg, 'utf8')) as { version?: string }).version ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  private get envKey(): string | null {
-    const key = (this.options.env ?? process.env).ANTHROPIC_API_KEY?.trim();
-    return key ? key : null;
-  }
-
-  private savedKey(): string | null {
-    try {
-      const raw = JSON.parse(
-        fs.readFileSync(path.join(this.options.dataDir, KEY_FILE), 'utf8'),
-      ) as {
-        secret: EncryptedSecret;
-      };
-      return this.options.secretBox.decrypt(raw.secret, KEY_CONTEXT);
-    } catch {
-      return null;
-    }
-  }
-
-  /** The key the agent uses: the one connected here wins over the server's environment. */
-  private apiKey(): { key: string; source: 'saved' | 'env' } | null {
-    const saved = this.savedKey();
-    if (saved) return { key: saved, source: 'saved' };
-    const env = this.envKey;
-    return env ? { key: env, source: 'env' } : null;
-  }
-
-  status(): ChatStatus {
-    const version = this.installedVersion();
-    const key = this.apiKey();
+  async status(force = false): Promise<ChatStatus> {
     return {
       available: this.options.enabled,
       ...(this.options.enabled ? {} : { reason: this.options.reason }),
-      installed: this.options.loadSdk ? true : version !== null,
-      installing: this.installing,
-      installError: this.installError,
-      version,
-      account: {
-        connected: key !== null,
-        source: key?.source ?? null,
-        hint: key ? `…${key.key.slice(-4)}` : null,
-      },
+      agents: this.options.enabled ? await this.agents.all(force) : [],
     };
   }
 
   private assertAvailable() {
     if (!this.options.enabled) {
-      throw new AppError('FORBIDDEN', this.options.reason ?? 'Claude chat is off on this server');
+      throw new AppError('FORBIDDEN', this.options.reason ?? 'The chat is off on this server');
     }
-  }
-
-  /** Downloads the pinned Agent SDK into the data directory (no install scripts). */
-  install(): ChatStatus {
-    this.assertAvailable();
-    if (this.installing) return this.status();
-    this.installing = true;
-    this.installError = null;
-    fs.mkdirSync(this.dir, { recursive: true });
-    fs.writeFileSync(
-      path.join(this.dir, 'package.json'),
-      JSON.stringify({ name: 'stark-claude-agent', private: true }, null, 2),
-    );
-    const npm = npmCommand();
-    // Optional dependencies stay on: they carry the agent binary for this platform.
-    const child = spawn(
-      npm.command,
-      [
-        ...npm.args,
-        'install',
-        '--prefix',
-        this.dir,
-        '--ignore-scripts',
-        '--no-audit',
-        '--no-fund',
-        '--save-exact',
-        `${PACKAGE}@${CHAT_AGENT_VERSION}`,
-      ],
-      { cwd: this.dir, env: shellEnv(), stdio: ['ignore', 'ignore', 'pipe'] },
-    );
-    let stderr = '';
-    child.stderr.on('data', (d: Buffer) => (stderr = (stderr + String(d)).slice(-4000)));
-    const timer = setTimeout(() => child.kill(), 15 * 60_000);
-    const done = (error: string | null) => {
-      clearTimeout(timer);
-      this.installing = false;
-      this.installError = error;
-      this.sdk = null;
-      if (error) this.options.logger.warn('Claude agent install failed', { error });
-    };
-    child.on('error', (error) => done(`Could not run npm: ${error.message}`));
-    child.on('exit', (code) => {
-      if (code === 0 && this.installedVersion()) done(null);
-      else done(stderr.trim().split('\n').slice(-3).join('\n') || `npm exited with ${code}`);
-    });
-    return this.status();
-  }
-
-  private async checkKey(apiKey: string) {
-    if (this.options.verifyKey) return this.options.verifyKey(apiKey);
-    // The Anthropic SDK comes with the agent.
-    const entry = path.join(this.dir, 'node_modules', '@anthropic-ai', 'sdk', 'index.mjs');
-    if (!fs.existsSync(entry)) throw new AppError('CONFLICT', 'Install the Claude agent first');
-    const mod = (await import(pathToFileURL(entry).href)) as {
-      default: new (o: { apiKey: string; maxRetries: number }) => {
-        models: { list(q: { limit: number }): Promise<unknown> };
-      };
-      AuthenticationError: new (...args: never[]) => Error;
-      PermissionDeniedError: new (...args: never[]) => Error;
-      APIConnectionError: new (...args: never[]) => Error;
-    };
-    try {
-      await new mod.default({ apiKey, maxRetries: 1 }).models.list({ limit: 1 });
-    } catch (error) {
-      if (error instanceof mod.AuthenticationError || error instanceof mod.PermissionDeniedError) {
-        throw new AppError('BAD_REQUEST', 'Anthropic refused this API key');
-      }
-      if (error instanceof mod.APIConnectionError) {
-        throw new AppError('CONFLICT', 'Could not reach Anthropic to check the key');
-      }
-      throw error;
-    }
-  }
-
-  /** Checks the key with Anthropic, then keeps it encrypted in the data directory. */
-  async connect(apiKey: string): Promise<ChatStatus> {
-    this.assertAvailable();
-    await this.checkKey(apiKey);
-    const file = path.join(this.options.dataDir, KEY_FILE);
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(
-      tmp,
-      JSON.stringify({ secret: this.options.secretBox.encrypt(apiKey, KEY_CONTEXT) }),
-      { mode: 0o600 },
-    );
-    fs.renameSync(tmp, file);
-    this.endAll();
-    return this.status();
-  }
-
-  disconnect(): ChatStatus {
-    fs.rmSync(path.join(this.options.dataDir, KEY_FILE), { force: true });
-    this.endAll();
-    return this.status();
-  }
-
-  private loadSdk(): Promise<AgentSdk> {
-    if (this.options.loadSdk) return (this.sdk ??= this.options.loadSdk());
-    if (!this.installedVersion()) {
-      return Promise.reject(new AppError('CONFLICT', 'Install the Claude agent first'));
-    }
-    const entry = pathToFileURL(path.join(this.packageDir, 'sdk.mjs')).href;
-    return (this.sdk ??= import(entry) as Promise<AgentSdk>);
-  }
-
-  /** The agent's environment: the user's shell, this key, and a config folder of its own. */
-  agentEnv(apiKey: string): Record<string, string> {
-    const env = shellEnv(this.options.env ?? process.env);
-    // No other credential or provider may take over from the key.
-    for (const name of Object.keys(env)) {
-      if (/^(ANTHROPIC_|CLAUDE_)/.test(name) || /^(AWS_BEARER_TOKEN_BEDROCK)$/.test(name)) {
-        delete env[name];
-      }
-    }
-    env.ANTHROPIC_API_KEY = apiKey;
-    // Not ~/.claude: a claude.ai login stored there must never be used.
-    env.CLAUDE_CONFIG_DIR = path.join(this.dir, 'config');
-    env.DISABLE_AUTOUPDATER = '1';
-    return env;
   }
 
   conversation(id: string): Conversation | undefined {
     return this.conversations.get(id);
   }
 
-  /** Sends a message, starting the conversation (or moving it to another repository). */
-  async send(id: string, target: ChatTarget, model: string, text: string): Promise<Conversation> {
+  /** Sends a message, starting the conversation (or moving it to another folder or agent). */
+  async send(
+    id: string,
+    o: {
+      target: ChatTarget;
+      agent: ChatAgentId;
+      model: string;
+      text: string;
+      attachments: ChatAttachment[];
+      allowCommands: boolean;
+    },
+  ): Promise<Conversation> {
     this.assertAvailable();
-    const key = this.apiKey();
-    if (!key) throw new AppError('CONFLICT', 'Connect your Anthropic account first');
-    const ctx = await this.options.git.context(target.repoId, target.worktree ?? undefined);
+    const agent = await this.agents.status(o.agent);
+    if (!agent.command) {
+      throw new AppError('CONFLICT', `${agent.label} is not installed on this machine`);
+    }
+    if (agent.signedIn === false) {
+      throw new AppError(
+        'CONFLICT',
+        `${agent.label} is not signed in. Run \`${agent.loginCommand}\` in the terminal.`,
+      );
+    }
+    const ctx = await this.options.git.context(o.target.repoId, o.target.worktree ?? undefined);
+    const { prompt, labels } = buildPrompt(o.text, o.attachments, ctx.cwd);
     let conv = this.conversations.get(id);
     if (!conv) {
       this.evict();
-      conv = new Conversation(id, this.options.logger);
+      conv = new Conversation(id, {
+        logger: this.options.logger,
+        snapshots: path.join(this.options.dataDir, 'chat', id),
+        trash: this.options.trash,
+      });
       this.conversations.set(id, conv);
     }
-    const sdk = await this.loadSdk();
-    conv.send({ sdk, cwd: ctx.cwd, model, text, env: this.agentEnv(key.key) });
+    conv.send({
+      agent: o.agent,
+      command: agent.command,
+      // On a subscription, the CLI's cost figure is not what the user pays.
+      showCost: agent.authMethod !== 'claude.ai',
+      env: this.agents.env(),
+      cwd: ctx.cwd,
+      model: o.model,
+      text: o.text,
+      prompt,
+      labels,
+      allowCommands: o.allowCommands,
+    });
     return conv;
   }
 
@@ -342,67 +219,258 @@ export class ChatService {
     }
   }
 
-  private endAll() {
+  stop() {
     for (const id of [...this.conversations.keys()]) this.close(id);
+  }
+}
+
+interface TurnInput {
+  agent: ChatAgentId;
+  command: string;
+  showCost: boolean;
+  env: Record<string, string>;
+  cwd: string;
+  model: string;
+  text: string;
+  prompt: string;
+  labels: string[];
+  allowCommands: boolean;
+}
+
+/** One running agent CLI: Claude Code stays up between turns, Copilot runs once per turn. */
+interface Runner {
+  readonly key: string;
+  turn(prompt: string): void;
+  stop(): void;
+  end(): void;
+}
+
+interface RunnerHost {
+  handle(message: Record<string, unknown>): void;
+  text(id: string, delta: string): void;
+  finished(error: string | null, costUsd: number | null): void;
+  sessionId: string | null;
+}
+
+/** Lines of JSON from a child's stdout. */
+function onLines(child: ChildProcess, each: (line: string) => void) {
+  let buffer = '';
+  child.stdout!.setEncoding('utf8');
+  child.stdout!.on('data', (chunk: string) => {
+    buffer += chunk;
+    let nl: number;
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (line) each(line);
+    }
+  });
+}
+
+function tail(child: ChildProcess): () => string {
+  let err = '';
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data', (d: string) => (err = (err + d).slice(-4000)));
+  return () => err.trim().split('\n').slice(-3).join('\n');
+}
+
+/** Claude Code in print mode, reading messages from stdin and streaming JSON events. */
+class ClaudeRunner implements Runner {
+  private child: ChildProcess;
+  private stopping = false;
+  private inTurn = false;
+
+  constructor(
+    readonly key: string,
+    o: TurnInput,
+    private readonly host: RunnerHost,
+    logger: Logger,
+  ) {
+    const args = [
+      '-p',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--include-partial-messages',
+      // Edits need no question: each one waits in the editor to be kept or undone.
+      '--permission-mode',
+      'acceptEdits',
+      // The user's own settings only: a cloned repository's .claude/settings.json could
+      // otherwise add hooks or an env the user never agreed to. CLAUDE.md is sent as text.
+      '--setting-sources',
+      'user',
+      '--strict-mcp-config',
+      '--append-system-prompt',
+      promptFor(o.cwd),
+      ...(o.model !== 'default' ? ['--model', o.model] : []),
+      ...(o.allowCommands ? ['--allowedTools', 'Bash'] : []),
+      ...(host.sessionId ? ['--resume', host.sessionId] : []),
+    ];
+    this.child = spawn(o.command, args, {
+      cwd: o.cwd,
+      env: o.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    const err = tail(this.child);
+    onLines(this.child, (line) => {
+      let m: Record<string, unknown>;
+      try {
+        m = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (m.type === 'result') this.inTurn = false;
+      host.handle(m);
+    });
+    this.child.on('error', (error) => {
+      logger.warn('Chat agent failed to start', { error });
+      if (this.inTurn) host.finished(`Could not run Claude Code: ${error.message}`, null);
+      this.inTurn = false;
+    });
+    this.child.on('exit', (code) => {
+      if (!this.inTurn) return;
+      this.inTurn = false;
+      host.finished(
+        this.stopping ? 'Stopped' : err() || `Claude Code exited with code ${code}`,
+        null,
+      );
+    });
+    this.child.stdin!.on('error', () => {});
+  }
+
+  get alive() {
+    return this.child.exitCode === null && this.child.signalCode === null && !this.child.killed;
+  }
+
+  turn(prompt: string) {
+    this.inTurn = true;
+    this.child.stdin!.write(
+      `${JSON.stringify({
+        type: 'user',
+        message: { role: 'user', content: prompt },
+        parent_tool_use_id: null,
+        session_id: this.host.sessionId ?? '',
+      })}\n`,
+    );
   }
 
   stop() {
-    this.endAll();
-  }
-}
-
-/** A queue the agent reads its prompts from. */
-class Inbox implements AsyncIterable<SdkUserMessage> {
-  private items: SdkUserMessage[] = [];
-  private wake: (() => void) | null = null;
-  private ended = false;
-  push(item: SdkUserMessage) {
-    this.items.push(item);
-    this.wake?.();
-  }
-  end() {
-    this.ended = true;
-    this.wake?.();
-  }
-  async *[Symbol.asyncIterator]() {
-    while (true) {
-      const item = this.items.shift();
-      if (item) {
-        yield item;
-        continue;
+    if (!this.inTurn) return;
+    // The SDK's interrupt; the process is ended if it does not stop by itself.
+    this.child.stdin!.write(
+      `${JSON.stringify({
+        type: 'control_request',
+        request_id: randomUUID(),
+        request: { subtype: 'interrupt' },
+      })}\n`,
+    );
+    const timer = setTimeout(() => {
+      if (this.inTurn) {
+        this.stopping = true;
+        this.child.kill('SIGTERM');
       }
-      if (this.ended) return;
-      await new Promise<void>((r) => (this.wake = r));
-      this.wake = null;
-    }
+    }, 3000);
+    timer.unref();
+  }
+
+  end() {
+    this.stopping = true;
+    this.inTurn = false;
+    this.child.stdin!.end();
+    this.child.kill('SIGTERM');
   }
 }
 
-interface Pending {
-  resolve: (allow: boolean, always: boolean) => void;
+/** GitHub Copilot CLI: one `copilot -p` per turn, its plain-text answer streamed. */
+class CopilotRunner implements Runner {
+  private child: ChildProcess | null = null;
+  private turns = 0;
+  private stopping = false;
+
+  constructor(
+    readonly key: string,
+    private readonly o: TurnInput,
+    private readonly host: RunnerHost,
+  ) {}
+
+  turn(prompt: string) {
+    const o = this.o;
+    const id = `copilot-${++this.turns}`;
+    this.stopping = false;
+    const args = [
+      '-p',
+      prompt,
+      '-s',
+      '--no-ask-user',
+      ...(o.allowCommands ? ['--allow-all-tools'] : ['--allow-tool=write', '--allow-tool=read']),
+      ...(o.model !== 'default' ? [`--model=${o.model}`] : []),
+    ];
+    const child = spawn(o.command, args, {
+      cwd: o.cwd,
+      env: o.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    this.child = child;
+    const err = tail(child);
+    child.stdout!.setEncoding('utf8');
+    child.stdout!.on('data', (chunk: string) => this.host.text(id, chunk));
+    let finished = false;
+    const finish = (error: string | null) => {
+      if (finished) return;
+      finished = true;
+      this.child = null;
+      this.host.finished(error, null);
+    };
+    child.on('error', (error) => finish(`Could not run Copilot CLI: ${error.message}`));
+    child.on('exit', (code) =>
+      finish(
+        this.stopping ? 'Stopped' : code === 0 ? null : err() || `Copilot CLI exited with ${code}`,
+      ),
+    );
+  }
+
+  stop() {
+    this.stopping = true;
+    this.child?.kill('SIGTERM');
+  }
+
+  end() {
+    this.stop();
+  }
 }
 
-/** One chat: an agent session, its history and who is watching it. */
+/** One chat: an agent, its history, the changes waiting for review, and who watches. */
 export class Conversation {
   readonly events: ChatEvent[] = [];
   busy = false;
+  sessionId: string | null = null;
   private readonly listeners = new Set<(m: ChatServerMessage) => void>();
-  private query: AgentQuery | null = null;
-  private inbox: Inbox | null = null;
-  private abort: AbortController | null = null;
-  private cwd: string | null = null;
-  private model: string | null = null;
+  private runner: Runner | null = null;
+  private tracker: ChangeTracker | null = null;
   private messageId = '';
-  private readonly pending = new Map<string, Pending>();
+  private queue: TurnInput[] = [];
+  private current: TurnInput | null = null;
+  private capturing: ReturnType<typeof setTimeout> | null = null;
+  private readonly recap: { user: string; reply: string }[] = [];
+  private reply = '';
 
   constructor(
     readonly id: string,
-    private readonly logger: Logger,
+    private readonly o: {
+      logger: Logger;
+      snapshots: string;
+      trash: (file: string) => void;
+    },
   ) {}
 
   watch(listener: (m: ChatServerMessage) => void): () => void {
     this.listeners.add(listener);
     listener({ t: 'history', conversation: this.id, events: [...this.events], busy: this.busy });
+    void this.publishChanges(listener);
     return () => this.listeners.delete(listener);
   }
 
@@ -419,6 +487,7 @@ export class Conversation {
       this.events.push(event.kind === 'text' ? { ...event } : event);
       if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
     }
+    if (event.kind === 'text') this.reply += event.delta;
     this.broadcast({ t: 'event', conversation: this.id, event });
   }
 
@@ -428,93 +497,126 @@ export class Conversation {
     this.broadcast({ t: 'busy', conversation: this.id, busy });
   }
 
-  send(o: {
-    sdk: AgentSdk;
-    cwd: string;
-    model: string;
-    text: string;
-    env: Record<string, string>;
-  }) {
-    // A new folder means a new agent: it works in one directory.
-    if (this.query && this.cwd !== o.cwd) this.endAgent();
-    if (!this.query) this.start(o);
-    else if (this.model !== o.model) {
-      this.model = o.model;
-      void this.query.setModel(o.model).catch(() => {});
+  private async publishChanges(only?: (m: ChatServerMessage) => void) {
+    if (!this.tracker) return;
+    try {
+      const files = await this.tracker.changes();
+      const m: ChatServerMessage = { t: 'changes', conversation: this.id, files };
+      if (only) only(m);
+      else this.broadcast(m);
+    } catch (error) {
+      this.o.logger.debug('Chat changes failed', { error });
     }
-    this.emit({ kind: 'user', text: o.text });
+  }
+
+  /** Snapshots after the agent wrote; quick writes in a row are taken together. */
+  private scheduleCapture() {
+    if (this.capturing) clearTimeout(this.capturing);
+    this.capturing = setTimeout(() => {
+      this.capturing = null;
+      void this.tracker
+        ?.capture()
+        .then(() => this.publishChanges())
+        .catch((error: unknown) => this.o.logger.debug('Chat snapshot failed', { error }));
+    }, 300);
+  }
+
+  send(o: TurnInput) {
+    this.emit({
+      kind: 'user',
+      text: o.text,
+      ...(o.labels.length ? { attachments: o.labels } : {}),
+    });
+    // One turn at a time: each starts from a snapshot of the folder.
+    if (this.busy) this.queue.push(o);
+    else void this.start(o);
     this.setBusy(true);
-    this.inbox!.push({
-      type: 'user',
-      message: { role: 'user', content: o.text },
-      parent_tool_use_id: null,
-      session_id: '',
+  }
+
+  private async start(o: TurnInput) {
+    this.current = o;
+    this.reply = '';
+    this.setBusy(true);
+    if (this.tracker && this.tracker.cwd !== o.cwd) {
+      // Another folder: its changes were reviewed or stay as they are on disk.
+      this.tracker.dispose();
+      this.tracker = null;
+    }
+    this.tracker ??= new ChangeTracker(o.cwd, { dir: this.o.snapshots, trash: this.o.trash });
+    try {
+      await this.tracker.begin();
+    } catch (error) {
+      this.o.logger.warn('Chat snapshot failed', { error });
+      this.emit({
+        kind: 'error',
+        message: `Changes cannot be tracked for review in this folder: ${errorText(error)}`,
+      });
+    }
+    const key = [o.agent, o.cwd, o.model, o.allowCommands, o.command].join('|');
+    // Another agent, folder, model or permission, or a Claude Code that exited: a new
+    // process (Claude Code resumes the same session, so the conversation goes on).
+    if (
+      this.runner &&
+      (this.runner.key !== key || (this.runner instanceof ClaudeRunner && !this.runner.alive))
+    ) {
+      this.endRunner();
+    }
+    if (!this.runner) {
+      this.runner =
+        o.agent === 'claude'
+          ? new ClaudeRunner(key, o, this, this.o.logger)
+          : new CopilotRunner(key, o, this);
+      if (o.agent === 'copilot')
+        this.emit({ kind: 'ready', agent: 'copilot', model: o.model, cwd: o.cwd });
+    }
+    this.runner.turn(o.agent === 'copilot' ? this.withRecap(o.prompt) : o.prompt);
+  }
+
+  /** Copilot CLI cannot resume a session from here: the last turns go with the prompt. */
+  private withRecap(prompt: string): string {
+    if (this.recap.length === 0) return prompt;
+    const lines = this.recap
+      .slice(-RECAP_TURNS)
+      .map(
+        (t) =>
+          `User: ${t.user.slice(0, RECAP_CHARS)}\nYou answered: ${t.reply.slice(0, RECAP_CHARS)}`,
+      );
+    return `Earlier in this conversation:\n\n${lines.join('\n\n')}\n\nNow:\n\n${prompt}`;
+  }
+
+  // RunnerHost
+  text(id: string, delta: string) {
+    this.emit({ kind: 'text', id, delta });
+  }
+
+  finished(error: string | null, costUsd: number | null) {
+    const turn = this.current;
+    this.current = null;
+    if (turn) this.recap.push({ user: turn.text, reply: this.reply });
+    if (this.capturing) clearTimeout(this.capturing);
+    this.capturing = null;
+    const after = this.tracker?.capture().catch((e: unknown) => {
+      this.o.logger.debug('Chat snapshot failed', { error: e });
+    });
+    void Promise.resolve(after).then(async () => {
+      this.emit({ kind: 'done', costUsd: turn?.showCost ? costUsd : null, error });
+      await this.publishChanges();
+      const next = this.queue.shift();
+      if (next) void this.start(next);
+      else this.setBusy(false);
     });
   }
 
-  private start(o: { sdk: AgentSdk; cwd: string; model: string; env: Record<string, string> }) {
-    const inbox = new Inbox();
-    const abort = new AbortController();
-    this.inbox = inbox;
-    this.abort = abort;
-    this.cwd = o.cwd;
-    this.model = o.model;
-    const query = o.sdk.query({
-      prompt: inbox,
-      options: {
-        cwd: o.cwd,
-        model: o.model,
-        env: o.env,
-        canUseTool: (tool, input, opts) => this.ask(tool, input, opts),
-        includePartialMessages: true,
-        // No settings files at all: a cloned repository's .claude/settings.json could
-        // otherwise add hooks, allow rules or an `env` (e.g. ANTHROPIC_BASE_URL) that
-        // the user never agreed to. Its CLAUDE.md is passed as text instead.
-        settingSources: [],
-        systemPrompt: { type: 'preset', preset: 'claude_code', append: promptFor(o.cwd) },
-        permissionMode: 'default',
-        abortController: abort,
-      },
-    });
-    this.query = query;
-    void (async () => {
-      try {
-        for await (const message of query) {
-          if (this.query !== query) break;
-          this.handle(message);
-        }
-      } catch (error) {
-        if (this.query === query && !abort.signal.aborted) {
-          this.emit({ kind: 'error', message: errorText(error) });
-        }
-      } finally {
-        if (this.query === query) {
-          this.query = null;
-          this.inbox = null;
-          this.denyAll();
-          this.setBusy(false);
-        }
-      }
-    })();
-  }
-
-  private handle(m: Record<string, unknown>) {
+  handle(m: Record<string, unknown>) {
     const parent = m.parent_tool_use_id ?? null;
     switch (m.type) {
       case 'system': {
         if (m.subtype !== 'init') return;
-        // The agent must be spending the user's key, never a stored claude.ai login.
-        if (m.apiKeySource !== 'ANTHROPIC_API_KEY') {
-          this.emit({
-            kind: 'error',
-            message: 'The agent did not use your API key, so the chat was stopped.',
-          });
-          this.endAgent();
-          return;
-        }
+        if (typeof m.session_id === 'string') this.sessionId = m.session_id;
         this.emit({
           kind: 'ready',
-          model: String(m.model ?? this.model),
+          agent: 'claude',
+          model: String(m.model ?? this.current?.model ?? ''),
           cwd: String(m.cwd ?? ''),
         });
         return;
@@ -556,24 +658,45 @@ export class Conversation {
         if (!Array.isArray(message.content)) return;
         for (const block of message.content as Array<Record<string, unknown>>) {
           if (block.type !== 'tool_result') continue;
+          const id = String(block.tool_use_id);
+          const tool = [...this.events]
+            .reverse()
+            .find(
+              (e): e is Extract<ChatEvent, { kind: 'tool' }> => e.kind === 'tool' && e.id === id,
+            );
           this.emit({
             kind: 'toolResult',
-            id: String(block.tool_use_id),
+            id,
             ok: block.is_error !== true,
             output: resultText(block.content).slice(0, MAX_OUTPUT),
           });
+          if (tool && WRITING_TOOLS.has(tool.name) && block.is_error !== true)
+            this.scheduleCapture();
         }
         return;
       }
       case 'result': {
+        const denials = Array.isArray(m.permission_denials)
+          ? (m.permission_denials as Array<{ tool_name?: unknown; tool_input?: unknown }>)
+          : [];
+        if (denials.length) {
+          this.emit({
+            kind: 'denied',
+            tools: denials.slice(0, 10).map((d) => ({
+              name: String(d.tool_name ?? 'tool'),
+              detail: describeInput(d.tool_input),
+            })),
+          });
+        }
         const cost = typeof m.total_cost_usd === 'number' ? m.total_cost_usd : null;
         const errors = Array.isArray(m.errors) ? (m.errors as unknown[]).map(String) : [];
-        this.emit({
-          kind: 'done',
-          costUsd: cost,
-          error: m.subtype === 'success' ? null : (errors[0] ?? String(m.subtype)),
-        });
-        this.setBusy(false);
+        const failed = m.subtype !== 'success' || m.is_error === true;
+        this.finished(
+          failed
+            ? (errors[0] ?? (typeof m.result === 'string' ? m.result : String(m.subtype)))
+            : null,
+          cost,
+        );
         return;
       }
       default:
@@ -581,110 +704,45 @@ export class Conversation {
     }
   }
 
-  private async ask(
-    tool: string,
-    input: Record<string, unknown>,
-    opts: { signal: AbortSignal; suggestions?: unknown[]; title?: string },
-  ): Promise<PermissionResult> {
-    const id = randomUUID();
-    const diff = await this.proposedDiff(tool, input).catch(() => undefined);
-    const answer = new Promise<{ allow: boolean; always: boolean }>((resolve) => {
-      this.pending.set(id, { resolve: (allow, always) => resolve({ allow, always }) });
-      opts.signal.addEventListener('abort', () => resolve({ allow: false, always: false }), {
-        once: true,
-      });
-    });
-    this.emit({
-      kind: 'permission',
-      id,
-      tool,
-      title: opts.title ?? `Claude wants to use ${tool}`,
-      input,
-      ...(diff ? { diff } : {}),
-      canAlways: (opts.suggestions?.length ?? 0) > 0,
-    });
-    const { allow, always } = await answer;
-    this.pending.delete(id);
-    this.emit({ kind: 'permissionDone', id, allowed: allow });
-    if (!allow) return { behavior: 'deny', message: 'The user declined this.' };
-    return {
-      behavior: 'allow',
-      updatedInput: input,
-      // "Allow for this chat" lasts for this session only: never written to a settings file.
-      ...(always && opts.suggestions?.length
-        ? {
-            updatedPermissions: opts.suggestions.map((u) => ({
-              ...(u as Record<string, unknown>),
-              destination: 'session',
-            })),
-          }
-        : {}),
-    };
-  }
-
-  answer(id: string, allow: boolean, always: boolean) {
-    this.pending.get(id)?.resolve(allow, always);
-  }
-
-  private denyAll() {
-    for (const p of this.pending.values()) p.resolve(false, false);
-    this.pending.clear();
-  }
-
-  /** What an edit would do to the file, for the permission prompt. */
-  private async proposedDiff(tool: string, input: Record<string, unknown>) {
-    if (!this.cwd || typeof input.file_path !== 'string') return undefined;
-    if (!['Edit', 'Write', 'MultiEdit'].includes(tool)) return undefined;
-    const file = path.resolve(this.cwd, input.file_path);
-    const rel = path.relative(this.cwd, file).split(path.sep).join('/');
-    let before: string;
+  /** Keep or undo: one change, one file, or everything. */
+  async resolve(action: ChatChangeAction, file: string | null, hunk: string | null) {
+    if (!this.tracker) throw new AppError('NOT_FOUND', 'There are no changes to review');
     try {
-      if (fs.statSync(file).size > MAX_DIFF_FILE) return undefined;
-      before = fs.readFileSync(file, 'utf8');
-    } catch {
-      before = '';
+      await this.tracker.resolve(action, file, hunk);
+    } finally {
+      await this.publishChanges();
     }
-    let after: string;
-    if (tool === 'Write') after = String(input.content ?? '');
-    else {
-      const edits =
-        tool === 'MultiEdit' ? ((input.edits as Array<Record<string, unknown>>) ?? []) : [input];
-      after = before;
-      for (const e of edits) {
-        const from = String(e.old_string ?? '');
-        const to = String(e.new_string ?? '');
-        if (!from) after = to + after;
-        else after = e.replace_all ? after.split(from).join(to) : after.replace(from, () => to);
-      }
-    }
-    return diffOf(before, after, rel.startsWith('..') ? input.file_path : rel);
   }
 
   stopTurn() {
-    if (!this.query) return;
-    this.denyAll();
-    void this.query.interrupt().catch(() => {});
+    this.queue = [];
+    this.runner?.stop();
   }
 
-  private endAgent() {
-    const query = this.query;
-    this.query = null;
-    this.inbox?.end();
-    this.inbox = null;
-    this.denyAll();
-    this.abort?.abort();
+  private endRunner() {
+    const runner = this.runner;
+    this.runner = null;
     try {
-      query?.close();
+      runner?.end();
     } catch (error) {
-      this.logger.debug('Claude agent close failed', { error });
+      this.o.logger.debug('Chat agent end failed', { error });
     }
-    this.setBusy(false);
   }
 
   end() {
-    this.endAgent();
+    this.queue = [];
+    this.endRunner();
+    this.tracker?.dispose();
+    this.tracker = null;
     this.listeners.clear();
   }
+}
+
+function describeInput(input: unknown): string {
+  if (!input || typeof input !== 'object') return '';
+  const i = input as Record<string, unknown>;
+  const value = i.command ?? i.file_path ?? i.url ?? i.pattern ?? '';
+  return String(value).slice(0, 300);
 }
 
 function resultText(content: unknown): string {
@@ -700,13 +758,13 @@ function resultText(content: unknown): string {
 function assistantError(code: string): string {
   switch (code) {
     case 'authentication_failed':
-      return 'Anthropic refused the API key. Connect your account again.';
+      return 'The agent is not signed in. Run `claude auth login` in the terminal, then try again.';
     case 'billing_error':
-      return 'Your Anthropic account has no credit left for API use.';
+      return 'Your account has no usage left for now.';
     case 'rate_limit':
-      return 'Rate limited by Anthropic; try again in a moment.';
+      return 'Rate limited; try again in a moment.';
     default:
-      return `Claude could not answer (${code}).`;
+      return `The agent could not answer (${code}).`;
   }
 }
 

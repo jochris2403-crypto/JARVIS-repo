@@ -32,6 +32,7 @@ import { addonsCompartment, currentAddons } from '../extensions/addons';
 import { isEnabled } from '../extensions/extensions-store';
 import { JSP_FILES } from '../extensions/registry';
 import { conflictField } from './conflicts';
+import { eclipseKeymap } from './eclipse-keymap';
 import { starkEditorTheme, starkHighlight } from './theme';
 
 /** Per-buffer language, swapped in once its parser has loaded. */
@@ -64,6 +65,7 @@ function baseExtensions(): Extension[] {
     highlightSelectionMatches(),
     search({ top: true }),
     keymap.of([
+      ...eclipseKeymap,
       indentWithTab,
       ...closeBracketsKeymap,
       ...defaultKeymap,

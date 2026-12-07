@@ -3,13 +3,8 @@ import { create } from 'zustand';
 import { uuid } from '@/lib/uuid';
 import { ApiClientError } from '@/api/client';
 import * as api from '@/api/query';
-import {
-  emptyState,
-  toSpec,
-  validate,
-  type BuilderIssue,
-  type BuilderState,
-} from '@/features/query/model';
+import { emptyState, toSpec, type BuilderIssue, type BuilderState } from '@/features/query/model';
+import { activeDialect, validateForEngine } from '@/features/query/engine';
 import {
   changeCount,
   DEFAULT_LIVE_INTERVAL_MS,
@@ -83,7 +78,10 @@ interface QueryState {
   clear: () => void;
   execute: () => Promise<void>;
   cancel: () => Promise<void>;
-  /** Moves the result window by one page and runs again. */
+  /**
+   * Moves the result window by one page and runs again. Cassandra pages forward only:
+   * 1 continues from the result's pageState, -1 goes back to the first page.
+   */
   page: (direction: 1 | -1) => Promise<void>;
 }
 
@@ -107,7 +105,7 @@ export const useQueryStore = create<QueryState>()((set, get) => {
       set({ issues: [], compiled: null, compileStatus: 'idle', compileError: null });
       return;
     }
-    const issues = validate(builder, current.schema);
+    const issues = validateForEngine(builder, current.schema);
     set({ issues });
     if (issues.length > 0) {
       // Keep the last good SQL on screen while the user finishes the step.
@@ -152,6 +150,69 @@ export const useQueryStore = create<QueryState>()((set, get) => {
       lastSpec: null,
       live: { ...LIVE_OFF, intervalMs: get().live.intervalMs },
     });
+  };
+
+  /**
+   * Runs the draft, or (`page`) the spec on screen again from a Cassandra page state;
+   * `page.offset` numbers its rows after the ones already shown.
+   */
+  const runSpec = async (page?: { spec: QuerySpec; pageState?: string; offset: number }) => {
+    const current = session();
+    const { builder, run } = get();
+    if (!current || run.status === 'running' || builder.tables.length === 0) return;
+    if (!page && validateForEngine(builder, current.schema).length > 0) return;
+
+    const executionId = uuid();
+    const spec = page?.spec ?? toSpec(builder);
+    // A manual run supersedes a Live poll in flight.
+    liveAbort?.abort();
+    set((s) => ({
+      run: { status: 'running', executionId, startedAt: Date.now(), cancelling: false },
+      live: { ...s.live, polling: false, changes: null, changedAt: null },
+    }));
+    const isCurrent = () => {
+      const now = get().run;
+      return now.status === 'running' && now.executionId === executionId;
+    };
+    try {
+      const answer = await api.executeQuery(
+        current.activeId,
+        current.activeDatabase,
+        spec,
+        executionId,
+        undefined,
+        page?.pageState,
+      );
+      const result = page ? { ...answer, offset: page.offset } : answer;
+      if (isCurrent()) {
+        set((s) => ({
+          run: { status: 'success', result },
+          lastSpec: spec,
+          live: { ...s.live, lastPolledAt: s.live.enabled ? Date.now() : null },
+        }));
+      }
+    } catch (error) {
+      if (!isCurrent()) return;
+      const code = errorCode(error);
+      // Without a result there is nothing to keep live.
+      set((s) => ({ live: { ...s.live, enabled: false } }));
+      if (code === 'QUERY_CANCELLED') {
+        set({ run: { status: 'cancelled' } });
+        return;
+      }
+      const details =
+        error instanceof ApiClientError
+          ? (error.details as { mysqlCode?: string } | undefined)
+          : undefined;
+      set({
+        run: {
+          status: 'error',
+          message: errorMessage(error),
+          code,
+          mysqlCode: details?.mysqlCode ?? null,
+        },
+      });
+    }
   };
 
   return {
@@ -234,61 +295,7 @@ export const useQueryStore = create<QueryState>()((set, get) => {
     revalidate: refresh,
     clear: () => reset(get().contextKey),
 
-    execute: async () => {
-      const current = session();
-      const { builder, run } = get();
-      if (!current || run.status === 'running' || builder.tables.length === 0) return;
-      if (validate(builder, current.schema).length > 0) return;
-
-      const executionId = uuid();
-      const spec = toSpec(builder);
-      // A manual run supersedes a Live poll in flight.
-      liveAbort?.abort();
-      set((s) => ({
-        run: { status: 'running', executionId, startedAt: Date.now(), cancelling: false },
-        live: { ...s.live, polling: false, changes: null, changedAt: null },
-      }));
-      const isCurrent = () => {
-        const now = get().run;
-        return now.status === 'running' && now.executionId === executionId;
-      };
-      try {
-        const result = await api.executeQuery(
-          current.activeId,
-          current.activeDatabase,
-          spec,
-          executionId,
-        );
-        if (isCurrent()) {
-          set((s) => ({
-            run: { status: 'success', result },
-            lastSpec: spec,
-            live: { ...s.live, lastPolledAt: s.live.enabled ? Date.now() : null },
-          }));
-        }
-      } catch (error) {
-        if (!isCurrent()) return;
-        const code = errorCode(error);
-        // Without a result there is nothing to keep live.
-        set((s) => ({ live: { ...s.live, enabled: false } }));
-        if (code === 'QUERY_CANCELLED') {
-          set({ run: { status: 'cancelled' } });
-          return;
-        }
-        const details =
-          error instanceof ApiClientError
-            ? (error.details as { mysqlCode?: string } | undefined)
-            : undefined;
-        set({
-          run: {
-            status: 'error',
-            message: errorMessage(error),
-            code,
-            mysqlCode: details?.mysqlCode ?? null,
-          },
-        });
-      }
-    },
+    execute: () => runSpec(),
 
     cancel: async () => {
       const { run } = get();
@@ -299,6 +306,22 @@ export const useQueryStore = create<QueryState>()((set, get) => {
     },
 
     page: async (direction) => {
+      if (activeDialect().engine === 'cassandra') {
+        const { run, lastSpec } = get();
+        if (run.status !== 'success' || !lastSpec) return;
+        const { result } = run;
+        if (direction === 1 && !result.pageState) return;
+        await runSpec(
+          direction === 1
+            ? {
+                spec: lastSpec,
+                pageState: result.pageState!,
+                offset: result.offset + result.rowCount,
+              }
+            : { spec: lastSpec, offset: 0 },
+        );
+        return;
+      }
       const { builder } = get();
       const limit = Number(builder.limit);
       const offset = Math.max(0, Number(builder.offset) + direction * limit);

@@ -1,17 +1,17 @@
-import type { DatabaseSchema } from '@jarvis/shared';
-import { Blocks, CircleSlash, Eraser, Play, SquareTerminal } from 'lucide-react';
+import { getEngine, type DatabaseSchema } from '@jarvis/shared';
+import { Blocks, CircleSlash, Eraser, Play } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Kbd } from '@/components/ui/kbd';
-import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Tooltip } from '@/components/ui/tooltip';
 import { modKeyLabel } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useQueryStore } from '@/stores/query-store';
-import { useSqlStore, type QueryMode } from '@/stores/sql-store';
+import type { QueryMode } from '@/stores/sql-store';
+import { ModeSwitch } from './mode-switch';
 import { AdvancedSection, CorrelationCard, NestedHeader } from './advanced-section';
 import { AggregatesSection } from './aggregates-section';
 import { ColumnsSection } from './columns-section';
@@ -32,23 +32,27 @@ import { ScopeContext, useBuilderScope, type ScopeNavigation } from './scope';
 import { ResultsPanel } from './results-panel';
 import { SortSection } from './sort-section';
 import { SqlEditor } from './sql-editor';
+import { useActiveEngine } from '@/hooks/use-module-nav';
 import { SqlPreview } from './sql-preview';
 import { useLivePolling } from './use-live-polling';
 import { QueryLibraryActions } from '@/features/saved/query-library-actions';
 import { TablesSection } from './tables-section';
-
-const MODE_OPTIONS = [
-  { value: 'visual', label: 'Visual', icon: Blocks },
-  { value: 'sql', label: 'SQL', icon: SquareTerminal },
-] as const satisfies readonly { value: QueryMode; label: string; icon: typeof Blocks }[];
+import { CqlQuerySteps } from './cql-steps';
 
 /**
- * The Query Builder workspace. Visual mode builds a SELECT with controls and shows
- * the SQL the server generates; SQL mode runs any statement typed by hand.
+ * The Workshop's Build and SQL modes. Build makes a SELECT with visual steps and
+ * shows the SQL the server generates; SQL runs any statement typed by hand.
  */
-export function QueryBuilder({ schema }: { schema: DatabaseSchema }) {
-  const mode = useSqlStore((s) => s.mode);
-  return mode === 'sql' ? (
+export function QueryBuilder({
+  schema,
+  mode,
+}: {
+  schema: DatabaseSchema;
+  mode: Exclude<QueryMode, 'browse'>;
+}) {
+  const engine = getEngine(useActiveEngine());
+  // Engines without the visual builder get the text editor only.
+  return mode === 'sql' || !engine.visualQuery ? (
     <div className="flex h-full flex-col bg-bg">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
         <ModeSwitch />
@@ -66,22 +70,6 @@ export function QueryBuilder({ schema }: { schema: DatabaseSchema }) {
   );
 }
 
-function ModeSwitch() {
-  const mode = useSqlStore((s) => s.mode);
-  const setMode = useSqlStore((s) => s.setMode);
-  return (
-    <>
-      <h1 className="sr-only">Query Builder</h1>
-      <SegmentedControl
-        aria-label="Query mode"
-        value={mode}
-        onChange={setMode}
-        options={MODE_OPTIONS}
-      />
-    </>
-  );
-}
-
 const MAIN_QUERY: ScopePath = [];
 
 function VisualBuilder({ schema }: { schema: DatabaseSchema }) {
@@ -95,6 +83,8 @@ function VisualBuilder({ schema }: { schema: DatabaseSchema }) {
   const ensureContext = useQueryStore((s) => s.ensureContext);
   const revalidate = useQueryStore((s) => s.revalidate);
   const [confirmClear, setConfirmClear] = useState(false);
+  // Cassandra builds one CQL SELECT: its own steps, no nested queries.
+  const cassandra = useActiveEngine() === 'cassandra';
   // The nested query (WITH, UNION part, subquery) open in the steps panel; empty for the
   // main one. It belongs to one draft context, and falls back to the main query when the
   // nested query is removed or the draft is cleared.
@@ -203,7 +193,11 @@ function VisualBuilder({ schema }: { schema: DatabaseSchema }) {
         >
           <ScopeContext.Provider value={navigation}>
             {/* Keyed so each query opens with its own section state. */}
-            <QuerySteps key={JSON.stringify(path)} schema={schema} rootIssues={issues} />
+            {cassandra ? (
+              <CqlQuerySteps schema={schema} issues={issues} />
+            ) : (
+              <QuerySteps key={JSON.stringify(path)} schema={schema} rootIssues={issues} />
+            )}
           </ScopeContext.Provider>
         </div>
 

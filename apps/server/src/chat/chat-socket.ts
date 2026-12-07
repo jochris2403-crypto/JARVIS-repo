@@ -11,7 +11,7 @@ import type { ChatService } from './chat.service.js';
 
 const SOCKET_PATH = new RegExp(`^${API_PREFIX}/chat/socket$`);
 
-/** Serves `/api/chat/socket`: the browser's side of F.R.I.D.A.Y.'s Claude chat. */
+/** Serves `/api/chat/socket`: the browser's side of F.R.I.D.A.Y.'s chat with a coding agent CLI. */
 export function attachChatSocket(
   router: UpgradeRouter,
   chat: ChatService,
@@ -58,13 +58,28 @@ export function attachChatSocket(
             break;
           case 'send':
             chat
-              .send(m.conversation, m.target, m.model, m.text)
+              .send(m.conversation, {
+                target: m.target,
+                agent: m.agent,
+                model: m.model,
+                text: m.text,
+                attachments: m.attachments,
+                allowCommands: m.allowCommands,
+              })
               .then(() => watch(m.conversation))
               .catch((error: unknown) => fail(m.conversation, error));
             break;
-          case 'permission':
-            chat.conversation(m.conversation)?.answer(m.id, m.allow, m.always);
+          case 'change': {
+            const conv = chat.conversation(m.conversation);
+            if (!conv) {
+              fail(m.conversation, new Error('That conversation has ended'));
+              break;
+            }
+            conv
+              .resolve(m.action, m.path, m.hunk)
+              .catch((error: unknown) => fail(m.conversation, error));
             break;
+          }
           case 'stop':
             chat.conversation(m.conversation)?.stopTurn();
             break;

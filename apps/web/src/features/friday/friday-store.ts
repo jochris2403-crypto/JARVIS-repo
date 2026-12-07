@@ -1,16 +1,17 @@
-import type { EditorState, StateEffect, Text } from '@codemirror/state';
+import type { ChangeSpec, EditorState, StateEffect, Text } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import type { GitStatus } from '@jarvis/shared';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { ApiClientError } from '@/api/client';
 import * as api from '@/api/git';
-import type { RepoTarget } from '@/api/git';
+import { EXTERNAL_FILES_REPO, type RepoTarget } from '@/api/git';
 import { errorMessage } from '@/lib/errors';
 import { notify } from '@/lib/notify';
-import { keyOf, selectTarget, useEdithStore } from '../edith/edith-store';
+import { keyOf, selectFridayTarget, useEdithStore } from '../edith/edith-store';
 import { createBufferState, languageCompartment, loadLanguage } from './editor/setup';
 import { runSaveSteps } from './extensions/on-save';
+import { bufferIdeExtensions, bufferInstalled, bufferSaved } from './ide/runtime';
 
 /** One open file. Its text lives in the CodeMirror state (see `editorStates`), not here. */
 export interface Buffer {
@@ -22,6 +23,8 @@ export interface Buffer {
   status: 'loading' | 'ready' | 'error';
   error: string | null;
   binary: boolean;
+  /** Bytes on disk when last read. */
+  size: number;
   /** False for files that are not valid UTF-8: shown read-only so a save cannot corrupt them. */
   utf8: boolean;
   /** Hash of the bytes on disk when last read or saved; null for a file not yet created. */
@@ -67,7 +70,12 @@ export interface FridayStore {
   editVersion: number;
 
   /** Opens a file as a tab; `preview` reuses the preview tab (search results under the arrow keys). */
-  open: (path: string, at?: Omit<Reveal, 'id'>, options?: { preview?: boolean }) => Promise<void>;
+  /** `external`: an absolute path outside the repository (Zoho Services' deployment files). */
+  open: (
+    path: string,
+    at?: Omit<Reveal, 'id'>,
+    options?: { preview?: boolean; external?: boolean },
+  ) => Promise<void>;
   /** Turns the preview tab into an ordinary one. */
   keepTab: (id: string) => void;
   /** Loads a file into a buffer without adding a tab (E.D.I.T.H.'s Conflicts view); returns its id. */
@@ -77,6 +85,11 @@ export interface FridayStore {
   setActive: (id: string) => void;
   /** Closes a tab; refuses (returns false) when it has unsaved changes unless `force`. */
   close: (id: string, force?: boolean) => boolean;
+  /**
+   * Edits a buffer, on screen or not, as one undoable step (a rename or quick fix from
+   * the language server). False when the buffer has no text loaded.
+   */
+  applyChanges: (id: string, changes: ChangeSpec, userEvent?: string) => boolean;
   save: (id: string) => Promise<boolean>;
   saveAll: () => Promise<void>;
   /** Throws away unsaved edits and reads the file again. */
@@ -123,10 +136,17 @@ export function reconfigureStates(
   }
 }
 
+const saveListeners = new Set<(buffer: Buffer) => void>();
+/** Called after a buffer was written to disk (Zoho Services reacts to saves, like VS Code extensions). */
+export function onBufferSaved(listener: (buffer: Buffer) => void): () => void {
+  saveListeners.add(listener);
+  return () => saveListeners.delete(listener);
+}
+
 export const bufferId = (key: string, path: string) => `${key}\n${path}`;
 
 function currentTarget(): { target: RepoTarget; key: string } | null {
-  const target = selectTarget(useEdithStore.getState());
+  const target = selectFridayTarget(useEdithStore.getState());
   const key = keyOf(target);
   return target && key ? { target, key } : null;
 }
@@ -140,6 +160,7 @@ function newBuffer(id: string, cur: { target: RepoTarget; key: string }, path: s
     status: 'loading',
     error: null,
     binary: false,
+    size: 0,
     utf8: true,
     hash: null,
     eol: '\n',
@@ -154,7 +175,7 @@ function newBuffer(id: string, cur: { target: RepoTarget; key: string }, path: s
 function applyStatus(target: RepoTarget, changes: { status: GitStatus; statusError?: null }) {
   const edith = useEdithStore.getState();
   const key = keyOf(target);
-  if (keyOf(selectTarget(edith)) === key) {
+  if (keyOf(selectFridayTarget(edith)) === key) {
     useEdithStore.setState({ ...changes, statusKey: key });
   }
 }
@@ -201,6 +222,7 @@ export const useFridayStore = create<FridayStore>()(
         const { text, eol, bom } = splitContent(content);
         const state = createBufferState(text, { eol, readOnly: buffer.binary || !buffer.utf8 }, [
           EditorView.updateListener.of((u) => onUpdate(id, u)),
+          bufferIdeExtensions(buffer),
         ]);
         editorStates.set(id, state);
         savedDocs.set(id, state.doc);
@@ -243,6 +265,7 @@ export const useFridayStore = create<FridayStore>()(
             status: 'ready',
             error: null,
             binary: file.binary,
+            size: file.size,
             utf8: file.utf8,
             hash: file.hash,
             dirty: false,
@@ -250,6 +273,8 @@ export const useFridayStore = create<FridayStore>()(
             deleted: isNew,
             ...info,
           });
+          // Git gutter, blame and bookmarks for the text just installed.
+          if (!file.binary && file.utf8) bufferInstalled(id);
         } catch (error) {
           patch(id, { status: 'error', error: errorMessage(error) });
         }
@@ -303,7 +328,18 @@ export const useFridayStore = create<FridayStore>()(
             preview: { ...s0.preview, [cur.key]: preview },
             active: { ...s0.active, [cur.key]: id },
             reveal: at ? { id, ...at } : s0.reveal?.id === id ? s0.reveal : null,
-            buffers: exists ? buffers : { ...buffers, [id]: newBuffer(id, cur, path) },
+            buffers: exists
+              ? buffers
+              : {
+                  ...buffers,
+                  [id]: newBuffer(
+                    id,
+                    options?.external
+                      ? { key: cur.key, target: { repoId: EXTERNAL_FILES_REPO, worktree: null } }
+                      : cur,
+                    path,
+                  ),
+                },
           });
           if (!exists || exists.status === 'error' || !editorStates.has(id)) await readInto(id);
         },
@@ -354,6 +390,18 @@ export const useFridayStore = create<FridayStore>()(
           if (!b) return;
           set((s) => ({ active: { ...s.active, [b.key]: id } }));
           if (!editorStates.has(id)) void readInto(id);
+        },
+
+        applyChanges: (id, changes, userEvent = 'input.refactor') => {
+          const state = editorStates.get(id);
+          if (!state || state.readOnly) return false;
+          if (activeView && activeView.state === state) {
+            activeView.dispatch({ changes, userEvent });
+            return true;
+          }
+          const next = state.update({ changes, userEvent }).state;
+          onUpdate(id, { state: next, docChanged: true, selectionSet: false } as ViewUpdate);
+          return true;
         },
 
         close: (id, force = false) => {
@@ -418,6 +466,8 @@ export const useFridayStore = create<FridayStore>()(
             });
             applyStatus(b.target, { status: result.status, statusError: null });
             if (b.hash === null) void get().loadFiles(true);
+            for (const listener of saveListeners) listener(b);
+            bufferSaved(id);
             return true;
           } catch (error) {
             if (error instanceof ApiClientError && error.status === 409) {
@@ -517,7 +567,7 @@ export const useFridayStore = create<FridayStore>()(
           set({ filesLoading: true, filesError: null });
           try {
             const list = await api.listFiles(cur.target);
-            if (keyOf(selectTarget(useEdithStore.getState())) !== cur.key) return;
+            if (keyOf(selectFridayTarget(useEdithStore.getState())) !== cur.key) return;
             set({ files: { key: cur.key, list: list.files, truncated: list.truncated } });
           } catch (error) {
             set({ filesError: errorMessage(error) });
@@ -613,7 +663,7 @@ export const useFridayStore = create<FridayStore>()(
 
 /** The active repository's tabs and active buffer. */
 export function useActiveTabs() {
-  const key = useEdithStore((s) => keyOf(selectTarget(s)));
+  const key = useEdithStore((s) => keyOf(selectFridayTarget(s)));
   const tabs = useFridayStore((s) => (key ? s.tabs[key] : undefined));
   const active = useFridayStore((s) => (key ? (s.active[key] ?? null) : null));
   return { key, tabs: tabs ?? EMPTY, active };

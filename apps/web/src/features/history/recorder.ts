@@ -8,11 +8,11 @@ import { useSqlStore } from '@/stores/sql-store';
 import { useHistoryStore } from './history-store';
 
 /*
- * Records every run started from the Query Builder.
+ * Records every run started from the Workshop.
  *
  * Recording happens here, in the client, rather than inside the server's query
  * services: only the client holds the visual builder state needed to reopen a query,
- * and only the client can tell a user's run apart from a Live poll or a Data Explorer
+ * and only the client can tell a user's run apart from a Live poll or a Browse-mode
  * page load, which use the same endpoints. It watches the two run states (visual and
  * SQL) and records each run that finishes, fails or is cancelled. A write waiting for
  * confirmation has not run and is not recorded. Recording never delays or fails a run.

@@ -39,6 +39,7 @@ import { useConnectionStore } from '@/stores/connection-store';
 import { NameDialog } from './name-dialog';
 import { useSavedStore } from './saved-store';
 import { useOpenQuery } from './use-open-query';
+import { names } from '@/lib/names';
 
 type Dialog =
   | { kind: 'rename-folder'; folder: SavedQueryFolder }
@@ -134,7 +135,7 @@ export function SavedList() {
           size="sm"
           icon={Bookmark}
           title="No saved queries"
-          description="Queries you save from the Query Builder are kept here."
+          description={`Queries you save from the ${names().workspace('query')} are kept here.`}
         />
       ) : (
         <div className="flex flex-col gap-1 px-0.5 pb-1">
@@ -263,7 +264,7 @@ export function SavedList() {
         onOpenChange={(open) => !open && closeDialog()}
         destructive
         title={`Delete saved query “${dialog?.kind === 'delete-query' ? dialog.query.name : ''}”?`}
-        description="The saved query is removed from JARVIS. Nothing in the database is changed."
+        description="The saved query is removed from S.T.A.R.K.. Nothing in the database is changed."
         confirmLabel="Delete query"
         onConfirm={() => (dialog?.kind === 'delete-query' ? remove(dialog.query.id) : undefined)}
       />

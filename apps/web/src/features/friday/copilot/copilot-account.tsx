@@ -53,7 +53,7 @@ export function CopilotAccount() {
       <div className="flex flex-col gap-1.5 text-2xs text-fg-muted">
         <p>
           Copilot runs through GitHub&apos;s Copilot language server (v{COPILOT_SERVER_VERSION},
-          about 90 MB), downloaded from npm into JARVIS&apos;s data folder.
+          about 90 MB), downloaded from npm into S.T.A.R.K.&apos;s data folder.
         </p>
         {status.installError && <p className="text-danger">{status.installError}</p>}
         <Button

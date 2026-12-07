@@ -1,55 +1,41 @@
 /**
  * The JARVIS workspaces (PROMPT.md §4). Each workspace is a top-level working area
- * reachable from the workspace bar, the sidebar and the command palette.
+ * reachable from the workspace bar, the sidebar and the command palette. `label` is the
+ * Stark name; `plainLabel` is shown when the Stark theme is turned off in Settings.
  */
 export const WORKSPACES = [
   {
     id: 'overview',
     label: 'Overview',
-    description: 'Database health, size and relationship summary.',
+    plainLabel: 'Overview',
+    description: 'Server health, size and relationship summary.',
     shortcut: '1',
     requiresConnection: true,
   },
   {
+    // Schema Explorer, Table Structure and Database Management in one place.
     id: 'schema',
-    label: 'Schema Explorer',
-    description: 'Browse tables, views, columns, indexes and constraints.',
+    label: 'Schematics',
+    plainLabel: 'Schema',
+    description: 'Browse every object, change table structure, and create, rename or drop objects.',
     shortcut: '2',
     requiresConnection: true,
   },
   {
     id: 'relationships',
-    label: 'Relationship Designer',
+    label: 'Holomap',
+    plainLabel: 'Diagram',
     description: 'Interactive entity-relationship diagram.',
     shortcut: '3',
     requiresConnection: true,
   },
   {
+    // Data Explorer and Query Builder in one place: Browse, Build and SQL modes.
     id: 'query',
-    label: 'Query Builder',
-    description: 'Build joins, filters and aggregations visually.',
+    label: 'Workshop',
+    plainLabel: 'Query',
+    description: 'Browse and edit table data, build queries visually, or write SQL.',
     shortcut: '4',
-    requiresConnection: true,
-  },
-  {
-    id: 'data',
-    label: 'Data Explorer',
-    description: 'Browse, filter, edit and export table data.',
-    shortcut: '5',
-    requiresConnection: true,
-  },
-  {
-    id: 'structure',
-    label: 'Table Structure',
-    description: 'Inspect and modify columns, keys and indexes.',
-    shortcut: '6',
-    requiresConnection: true,
-  },
-  {
-    id: 'manage',
-    label: 'Database Management',
-    description: 'Create, rename and drop database objects.',
-    shortcut: '7',
     requiresConnection: true,
   },
 ] as const;

@@ -36,14 +36,14 @@ export function createQueryController(service: QueryService): QueryController {
     execute: async (req, res) => {
       const connectionId = parseInput(idSchema, req.params.id);
       const database = parseInput(databaseNameSchema, req.params.database);
-      const { query, executionId } = parseInput(queryExecuteRequestSchema, req.body);
+      const { query, executionId, pageState } = parseInput(queryExecuteRequestSchema, req.body);
 
       // If the browser goes away mid-query (tab closed, request aborted), stop the query too.
       res.on('close', () => {
         if (!res.writableFinished) void service.cancel(executionId);
       });
 
-      const result = await service.execute(connectionId, database, query, executionId);
+      const result = await service.execute(connectionId, database, query, executionId, pageState);
       res.json(result satisfies QueryResult);
     },
 

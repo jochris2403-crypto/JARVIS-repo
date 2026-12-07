@@ -23,6 +23,39 @@ npm run db:seed     # recreate jarvis_demo from scripts/dev-db-seed.sql
 
 `db:init` writes the credentials to `.env.test` (git-ignored). Use those values in the New connection dialog to try JARVIS against the demo schema. Requires the `mysqld` and `mysql` binaries (e.g. `brew install mysql@8.0`). Without it, MySQL-backed tests are skipped.
 
+## Development Redis
+
+H.O.M.E.R.'s tests and local exploration use a **project-local Redis** (`.jarvis-data/redis`, port **6380** on loopback, random password), independent of any Redis on the machine.
+
+```bash
+npm run redis:init    # one-off: configure, start and seed demo keys in db0
+npm run redis:start   # after a reboot
+npm run redis:stop
+npm run redis:seed    # recreate the demo keys
+```
+
+`redis:init` adds `JARVIS_TEST_REDIS_HOST/PORT/PASSWORD` to `.env.test`. Server tests use database 15 and the end-to-end test database 14 (both wiped). Requires `redis-server` (e.g. `brew install redis`); without it, the Redis-backed tests are skipped.
+
+## Development PostgreSQL and Cassandra
+
+V.E.R.O.N.I.C.A.'s PostgreSQL and Cassandra support is tested against **project-local instances**, independent of any already on the machine:
+
+- PostgreSQL: `.jarvis-data/postgres`, port **5433** on loopback, a `stark` superuser with a random password, database `stark_demo` with the `public` and `shop` schemas. Needs PostgreSQL 13+ (e.g. `brew install postgresql@17`; set `PG_BIN` for another location).
+- Cassandra: `.jarvis-data/cassandra`, loopback only, CQL port **9043** (storage 7010, JMX 7299), password authentication with a `stark` superuser, data centre `datacenter1`, keyspace `stark_demo`. Needs Cassandra 4+ (e.g. `brew install cassandra`) and a JDK it supports.
+
+```bash
+npm run pg:init          # one-off: create, start and seed
+npm run pg:start         # after a reboot
+npm run pg:stop
+npm run pg:seed          # recreate stark_demo
+npm run cassandra:init   # one-off: configure, start (≈30 s) and seed
+npm run cassandra:start
+npm run cassandra:stop
+npm run cassandra:seed
+```
+
+The init scripts add `JARVIS_TEST_PG_*` and `JARVIS_TEST_CASSANDRA_*` (host, port, user, password; database / data centre) to `.env.test`. The server's engine tests (`routes/engines.routes.test.ts`) use them and write only to scratch `stark_test_*` schemas and keyspaces, which they drop; without the variables they are skipped.
+
 ## Daily workflow
 
 1. Make a change.
@@ -58,6 +91,7 @@ Per-workspace commands: `npm run <script> -w @jarvis/web` (or `@jarvis/server`, 
 - Server tests build the app with `createApp()` and use Supertest — no port is opened.
 - MySQL-backed server tests live in `routes/connections.routes.test.ts` under `describe.skipIf(!mysql)`.
 - Web tests use `test/fake-api.ts`, an in-memory implementation of the API contract.
+- Zoho Services tests never load the real extension. They use `apps/server/src/zoho/test/fake-extension.ts`, a stand-in with the same layout and `zcode` calls. To try FRIDAY against the real extension, use your own `npm run dev`: activating it pulls from Mercurial and writes `~/.cide` and `~/VsCode-ZohoServices`, like VS Code. The Java tests are unit tests: launch-config resolution, argument splitting and JDK detection. The real language server and debugger are exercised by hand on a sample project.
 - Playwright starts its own stack (web 5183, API 4320, data in `.jarvis-data/e2e`, wiped each run), so it can run while `npm run dev` is up.
 
 ## Troubleshooting

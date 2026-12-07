@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { initialValues, parseForm } from './connection-form';
+import { initialValues, parseForm, withEngine } from './connection-form';
 
 const valid = { ...initialValues(), name: 'Local', user: 'root', password: 'pw' };
 
@@ -9,6 +9,7 @@ describe('parseForm', () => {
     expect(result).toEqual({
       ok: true,
       input: {
+        engine: 'mysql',
         name: 'Local',
         host: '127.0.0.1',
         port: 3306,
@@ -45,5 +46,29 @@ describe('parseForm', () => {
         timeoutSeconds: 'Enter a timeout between 1 and 120 seconds.',
       },
     });
+  });
+});
+
+describe('engines', () => {
+  it('switches the default port with the engine, but keeps a typed one', () => {
+    const pg = withEngine(valid, 'postgres');
+    expect(pg).toMatchObject({ engine: 'postgres', port: '5432' });
+    const cassandra = withEngine(pg, 'cassandra');
+    expect(cassandra).toMatchObject({ port: '9042', localDataCenter: 'datacenter1' });
+    expect(withEngine({ ...valid, port: '3307' }, 'postgres').port).toBe('3307');
+  });
+
+  it('sends the data centre for Cassandra only', () => {
+    const cassandra = parseForm(
+      { ...initialValues(undefined, 'cassandra'), name: 'C', user: 'u', password: '' },
+      false,
+    );
+    expect(cassandra.ok && cassandra.input).toMatchObject({
+      engine: 'cassandra',
+      port: 9042,
+      localDataCenter: 'datacenter1',
+    });
+    const mysql = parseForm({ ...valid, localDataCenter: 'dc1' }, false);
+    expect(mysql.ok && mysql.input).not.toHaveProperty('localDataCenter');
   });
 });

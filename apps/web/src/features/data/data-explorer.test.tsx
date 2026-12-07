@@ -83,6 +83,7 @@ beforeEach(() => {
         ssl: { enabled: false, rejectUnauthorized: true },
         connectTimeoutMs: 10000,
         readOnly: false,
+        engine: 'mysql',
         hasPassword: true,
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z',
@@ -102,11 +103,12 @@ afterAll(() => {
   }
 });
 
-describe('data explorer', () => {
+describe('Workshop: Browse mode', () => {
   it('lets you pick a table and shows its rows, a page at a time from the server', async () => {
+    // The old /data link lands on the Workshop's Browse mode.
     const user = await renderAt('/data');
     await user.click(await screen.findByRole('button', { name: /^customers/ }));
-    expect(currentLocation()).toBe('/data?table=customers');
+    await waitFor(() => expect(currentLocation()).toBe('/query?table=customers'));
     await waitFor(() => expect(dataRows()).toHaveLength(30));
     expect(screen.getByText('Rows 1–30 of 30')).toBeInTheDocument();
     expect(lastPageSpec()).toMatchObject({
@@ -227,8 +229,10 @@ describe('data explorer', () => {
     });
 
     await user.click(within(record).getByRole('button', { name: 'Open customers row' }));
-    expect(currentLocation()).toBe(
-      '/data?table=customers&where=[{"column":"id","operator":"eq","value":"1"}]',
+    await waitFor(() =>
+      expect(currentLocation()).toBe(
+        '/query?table=customers&where=[{"column":"id","operator":"eq","value":"1"}]',
+      ),
     );
     await waitFor(() => expect(dataRows()).toHaveLength(1));
     expect(screen.getByRole('button', { name: /Filters/ })).toHaveTextContent('1');

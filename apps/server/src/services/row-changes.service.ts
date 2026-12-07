@@ -1,5 +1,6 @@
 import mysql, { type PoolConnection, type RowDataPacket } from 'mysql2/promise';
 import {
+  getEngine,
   rowIdentity,
   type ColumnInfo,
   type DatabaseSchema,
@@ -19,9 +20,10 @@ import type { Logger } from '../lib/logger.js';
 import { DEFAULT_QUERY_TIMEOUT_MS } from '../query/executor.js';
 import { quoteIdentifier } from '../query/identifiers.js';
 import type { ConnectionService } from './connection.service.js';
+import { PgPlanner, PgRowChangesRunner, pgTableWarnings } from './pg-row-changes.js';
 
 /** Where a bound value goes while a statement is built. NUL cannot occur in a quoted identifier. */
-const SLOT = '\0';
+export const SLOT = '\0';
 const KILL_GRACE_MS = 1_000;
 /** Engines whose changes a ROLLBACK undoes. */
 const TRANSACTIONAL_ENGINES = new Set(['innodb', 'ndb', 'ndbcluster']);
@@ -29,15 +31,15 @@ const TRANSACTIONAL_ENGINES = new Set(['innodb', 'ndb', 'ndbcluster']);
 const DISPLAY_TEXT_LIMIT = 200;
 const DISPLAY_BINARY_LIMIT = 32;
 
-type Param = string | number | Buffer | null;
+export type Param = string | number | boolean | Buffer | null;
 
 /** A statement with `\0` where each bound value goes. */
-interface Built {
+export interface Built {
   template: string;
   params: Param[];
 }
 
-interface PlannedChange {
+export interface PlannedChange {
   change: RowChange;
   index: number;
   statement: Built;
@@ -49,6 +51,17 @@ interface PlannedChange {
   duplicateChecks: { label: string; count: Built }[];
   /** Child tables reached through foreign keys (deletes, or updates of referenced columns). */
   cascades: { table: string; constraint: string; action: string; count: Built }[];
+  /** PostgreSQL: the count that also locks the rows (it cannot lock under an aggregate). */
+  lockCount?: Built;
+}
+
+/** What measuring a plan needs from an engine. */
+export interface MeasureOps {
+  count: (built: Built) => Promise<number>;
+  sqlFor: (built: Built) => string;
+  displayFor: (built: Built) => string;
+  /** Who refuses a change a foreign key restricts, e.g. "MySQL". */
+  engineLabel: string;
 }
 
 interface Session {
@@ -95,16 +108,16 @@ function displayFor(built: Built): string {
   return built.template.replace(/\0/g, () => displayLiteral(built.params[i++] ?? null));
 }
 
-function findByName<T extends { name: string }>(items: T[], name: string): T | undefined {
+export function findByName<T extends { name: string }>(items: T[], name: string): T | undefined {
   const lower = name.toLowerCase();
   return items.find((i) => i.name === name) ?? items.find((i) => i.name.toLowerCase() === lower);
 }
 
-function plural(n: number, word: string): string {
+export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-function describeChange(change: RowChange, index: number): string {
+export function describeChange(change: RowChange, index: number): string {
   const what =
     change.kind === 'insert' ? 'insert' : `${change.kind} of ${plural(change.keys.length, 'row')}`;
   return `Change ${index + 1} (${what})`;
@@ -122,13 +135,17 @@ function describeChange(change: RowChange, index: number): string {
  */
 export class RowChangesService {
   private readonly running = new Map<string, Session>();
+  /** PostgreSQL's dialect and sessions; other engines are refused in plan(). */
+  private readonly pg: PgRowChangesRunner;
 
   constructor(
     private readonly connections: ConnectionService,
     private readonly manager: ConnectionManager,
     private readonly logger: Logger,
     private readonly timeoutMs: number = DEFAULT_QUERY_TIMEOUT_MS,
-  ) {}
+  ) {
+    this.pg = new PgRowChangesRunner((id) => manager.getPg(id), logger, timeoutMs);
+  }
 
   async preview(input: {
     connectionId: string;
@@ -137,10 +154,24 @@ export class RowChangesService {
     changes: RowChange[];
     executionId: string;
   }): Promise<RowChangesPreview> {
-    const { table, schema, plans } = await this.plan(input);
+    const { table, schema, plans, engine } = await this.plan(input);
     const started = performance.now();
+    if (engine === 'postgres') {
+      const statements = await this.pg.preview({ ...input, plans });
+      return {
+        table: table.name,
+        statements,
+        warnings: pgTableWarnings(table, schema),
+        durationMs: Math.round(performance.now() - started),
+      };
+    }
     const statements = await this.withSession(input.connectionId, input.executionId, (conn) =>
-      this.measure(conn, plans),
+      measurePlans(plans, {
+        count: (built) => countRows(conn, built),
+        sqlFor,
+        displayFor,
+        engineLabel: 'MySQL',
+      }),
     );
     return {
       table: table.name,
@@ -159,7 +190,7 @@ export class RowChangesService {
     confirm: boolean;
     executionId: string;
   }): Promise<RowChangesApplyResult> {
-    const { table, plans } = await this.plan(input);
+    const { table, plans, engine } = await this.plan(input);
     if (!input.confirm) {
       throw new AppError(
         'CONFIRMATION_REQUIRED',
@@ -167,21 +198,24 @@ export class RowChangesService {
       );
     }
     const started = performance.now();
-    const results = await this.withSession(input.connectionId, input.executionId, async (conn) => {
-      await conn.query('START TRANSACTION');
-      try {
-        const done: RowChangesApplyResult['results'] = [];
-        for (const plan of plans) {
-          done.push(await this.applyOne(conn, plan, input.expected[plan.index]!));
-        }
-        await conn.query('COMMIT');
-        return done;
-      } catch (error) {
-        // The session is destroyed afterwards too, which would also roll back.
-        await conn.query('ROLLBACK').catch(() => undefined);
-        throw error;
-      }
-    });
+    const results =
+      engine === 'postgres'
+        ? await this.pg.apply({ ...input, plans })
+        : await this.withSession(input.connectionId, input.executionId, async (conn) => {
+            await conn.query('START TRANSACTION');
+            try {
+              const done: RowChangesApplyResult['results'] = [];
+              for (const plan of plans) {
+                done.push(await this.applyOne(conn, plan, input.expected[plan.index]!));
+              }
+              await conn.query('COMMIT');
+              return done;
+            } catch (error) {
+              // The session is destroyed afterwards too, which would also roll back.
+              await conn.query('ROLLBACK').catch(() => undefined);
+              throw error;
+            }
+          });
     this.logger.info('Row changes applied', {
       connectionId: input.connectionId,
       table: table.name,
@@ -192,6 +226,7 @@ export class RowChangesService {
 
   /** Stops a running preview or apply (the transaction rolls back). */
   async cancel(executionId: string): Promise<boolean> {
+    if (this.pg.has(executionId)) return this.pg.cancel(executionId);
     const session = this.running.get(executionId);
     if (!session) return false;
     session.cancelled = true;
@@ -206,11 +241,24 @@ export class RowChangesService {
     database: string;
     table: string;
     changes: RowChange[];
-  }): Promise<{ table: TableInfo; schema: DatabaseSchema; plans: PlannedChange[] }> {
+  }): Promise<{
+    table: TableInfo;
+    schema: DatabaseSchema;
+    plans: PlannedChange[];
+    engine: 'mysql' | 'postgres';
+  }> {
     if (this.connections.isReadOnly(input.connectionId)) {
       throw new AppError(
         'READ_ONLY',
         'This connection is read-only, so rows cannot be changed. Edit the connection to allow changes.',
+      );
+    }
+    // Each engine plans in its own dialect; Cassandra rows are edited with CQL for now.
+    const engine = this.connections.engine(input.connectionId);
+    if (engine !== 'mysql' && engine !== 'postgres') {
+      throw new AppError(
+        'BAD_REQUEST',
+        `Editing rows is available for MySQL and PostgreSQL connections, not ${getEngine(engine).label} yet.`,
       );
     }
     const schema = await this.connections.cachedSchema(input.connectionId, input.database);
@@ -224,81 +272,12 @@ export class RowChangesService {
       if (ids.has(change.id)) throw new AppError('BAD_REQUEST', 'Change ids must be unique.');
       ids.add(change.id);
     }
-    const plans = input.changes.map((change, index) =>
-      new Planner(schema, table, input.database).plan(change, index),
-    );
-    return { table, schema, plans };
-  }
-
-  // ── Preview ──
-
-  private async measure(conn: PoolConnection, plans: PlannedChange[]): Promise<PreviewStatement[]> {
-    const statements: PreviewStatement[] = [];
-    for (const plan of plans) {
-      const warnings = [...plan.warnings];
-      let matchedRows = 1;
-      if (plan.count) {
-        matchedRows = await countRows(conn, plan.count);
-        if (matchedRows === 0) {
-          warnings.push(
-            plan.requestedRows === 1
-              ? 'No row matches this key any more: it was changed or deleted since it was loaded. Nothing will be changed.'
-              : 'None of these rows exist any more: nothing will be changed.',
-          );
-        } else if (matchedRows < plan.requestedRows) {
-          warnings.push(
-            `Only ${matchedRows} of ${plan.requestedRows} rows still exist; the others were changed or deleted since they were loaded.`,
-          );
-        } else if (matchedRows > plan.requestedRows) {
-          warnings.push(`Matches ${matchedRows} rows, more than the ${plan.requestedRows} chosen.`);
-        }
-      }
-      for (const check of plan.duplicateChecks) {
-        if ((await countRows(conn, check.count)) > 0) {
-          warnings.push(
-            `A row with ${check.label} already exists: the insert will fail (duplicate key).`,
-          );
-        }
-      }
-      const cascades: PreviewStatement['cascades'] = [];
-      for (const cascade of plan.cascades) {
-        const rows = await countRows(conn, cascade.count);
-        if (rows === 0) continue;
-        cascades.push({
-          table: cascade.table,
-          constraint: cascade.constraint,
-          action: cascade.action,
-          rows,
-        });
-        const target = `${plural(rows, 'row')} in ${cascade.table}`;
-        if (cascade.action === 'CASCADE') {
-          warnings.push(
-            plan.change.kind === 'delete'
-              ? `Also deletes ${target} (${cascade.constraint} ON DELETE CASCADE), and anything that cascades from them.`
-              : `Also updates ${target} (${cascade.constraint} ON UPDATE CASCADE).`,
-          );
-        } else if (cascade.action === 'SET NULL' || cascade.action === 'SET DEFAULT') {
-          warnings.push(
-            `Sets the foreign key of ${target} to ${cascade.action.slice(4)} (${cascade.constraint}).`,
-          );
-        } else {
-          warnings.push(
-            `${target} reference ${rows === 1 ? 'this row' : 'these rows'} (${cascade.constraint}, ${cascade.action}): MySQL will refuse the change.`,
-          );
-        }
-      }
-      statements.push({
-        changeId: plan.change.id,
-        kind: plan.change.kind,
-        sql: sqlFor(plan.statement),
-        displaySql: displayFor(plan.statement),
-        requestedRows: plan.requestedRows,
-        matchedRows,
-        cascades,
-        warnings,
-      });
-    }
-    return statements;
+    const planner =
+      engine === 'postgres'
+        ? new PgPlanner(schema, table, input.database)
+        : new Planner(schema, table, input.database);
+    const plans = input.changes.map((change, index) => planner.plan(change, index));
+    return { table, schema, plans, engine };
   }
 
   // ── Apply ──
@@ -449,8 +428,84 @@ export class RowChangesService {
   }
 }
 
-function cancelledError(): AppError {
+export function cancelledError(): AppError {
   return new AppError('QUERY_CANCELLED', 'Cancelled. Nothing was saved.');
+}
+
+/**
+ * Preview: counts what each planned statement will touch right now, and explains it.
+ * Shared by the engines; only how a count runs and how SQL reads differ.
+ */
+export async function measurePlans(
+  plans: PlannedChange[],
+  ops: MeasureOps,
+): Promise<PreviewStatement[]> {
+  const statements: PreviewStatement[] = [];
+  for (const plan of plans) {
+    const warnings = [...plan.warnings];
+    let matchedRows = 1;
+    if (plan.count) {
+      matchedRows = await ops.count(plan.count);
+      if (matchedRows === 0) {
+        warnings.push(
+          plan.requestedRows === 1
+            ? 'No row matches this key any more: it was changed or deleted since it was loaded. Nothing will be changed.'
+            : 'None of these rows exist any more: nothing will be changed.',
+        );
+      } else if (matchedRows < plan.requestedRows) {
+        warnings.push(
+          `Only ${matchedRows} of ${plan.requestedRows} rows still exist; the others were changed or deleted since they were loaded.`,
+        );
+      } else if (matchedRows > plan.requestedRows) {
+        warnings.push(`Matches ${matchedRows} rows, more than the ${plan.requestedRows} chosen.`);
+      }
+    }
+    for (const check of plan.duplicateChecks) {
+      if ((await ops.count(check.count)) > 0) {
+        warnings.push(
+          `A row with ${check.label} already exists: the insert will fail (duplicate key).`,
+        );
+      }
+    }
+    const cascades: PreviewStatement['cascades'] = [];
+    for (const cascade of plan.cascades) {
+      const rows = await ops.count(cascade.count);
+      if (rows === 0) continue;
+      cascades.push({
+        table: cascade.table,
+        constraint: cascade.constraint,
+        action: cascade.action,
+        rows,
+      });
+      const target = `${plural(rows, 'row')} in ${cascade.table}`;
+      if (cascade.action === 'CASCADE') {
+        warnings.push(
+          plan.change.kind === 'delete'
+            ? `Also deletes ${target} (${cascade.constraint} ON DELETE CASCADE), and anything that cascades from them.`
+            : `Also updates ${target} (${cascade.constraint} ON UPDATE CASCADE).`,
+        );
+      } else if (cascade.action === 'SET NULL' || cascade.action === 'SET DEFAULT') {
+        warnings.push(
+          `Sets the foreign key of ${target} to ${cascade.action.slice(4)} (${cascade.constraint}).`,
+        );
+      } else {
+        warnings.push(
+          `${target} reference ${rows === 1 ? 'this row' : 'these rows'} (${cascade.constraint}, ${cascade.action}): ${ops.engineLabel} will refuse the change.`,
+        );
+      }
+    }
+    statements.push({
+      changeId: plan.change.id,
+      kind: plan.change.kind,
+      sql: ops.sqlFor(plan.statement),
+      displaySql: ops.displayFor(plan.statement),
+      requestedRows: plan.requestedRows,
+      matchedRows,
+      cascades,
+      warnings,
+    });
+  }
+  return statements;
 }
 
 async function countRows(conn: PoolConnection, built: Built): Promise<number> {
@@ -700,7 +755,7 @@ class Planner {
 
 type KeyParams = (string | number)[];
 
-function isDefault(value: WriteValue): value is { default: true } {
+export function isDefault(value: WriteValue): value is { default: true } {
   return typeof value === 'object' && value !== null && 'default' in value;
 }
 

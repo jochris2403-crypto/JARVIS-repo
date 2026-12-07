@@ -331,16 +331,33 @@ export const SQL_FEATURE_LABEL: Record<SqlFeature, string> = {
   cte: 'WITH queries (CTEs)',
 };
 
+/** Engines the visual query builder compiles for (Cassandra: see cql-query.ts). */
+export type QueryEngine = 'mysql' | 'postgres' | 'cassandra';
+
+const versionParts = (version: string): [number, number] | null => {
+  const match = /(\d+)\.(\d+)/.exec(version);
+  return match ? [Number(match[1]), Number(match[2])] : null;
+};
+
 /**
  * Whether a server version supports a feature: MySQL 8.0+ or MariaDB 10.2+ for
- * window functions and CTEs. Null when the version is unknown or unrecognised,
- * in which case callers let MySQL decide.
+ * window functions and CTEs; PostgreSQL has had both since 8.4. Null when the version
+ * is unknown or unrecognised, in which case callers let the server decide.
  */
 export function serverSupports(
   version: string | null | undefined,
   _feature: SqlFeature,
+  engine: QueryEngine = 'mysql',
 ): boolean | null {
   if (!version) return null;
+  // CQL has neither; the Cassandra builder never offers them.
+  if (engine === 'cassandra') return false;
+  if (engine === 'postgres') {
+    // pgIdentify reports "PostgreSQL 17.2"; a bare "17.2" is read the same way.
+    const parts = versionParts(version);
+    if (!parts) return null;
+    return parts[0] > 8 || (parts[0] === 8 && parts[1] >= 4);
+  }
   // MariaDB may report itself as `5.5.5-10.6.12-MariaDB` for old clients.
   const match = /^(\d+)\.(\d+)/.exec(version.replace(/^5\.5\.5-/, ''));
   if (!match) return null;
@@ -348,4 +365,149 @@ export function serverSupports(
   const minor = Number(match[2]);
   if (/mariadb/i.test(version)) return major > 10 || (major === 10 && minor >= 2);
   return major >= 8;
+}
+
+/** What a feature needs, for messages: "MySQL 8.0 or later (or MariaDB 10.2 or later)". */
+export function featureRequirement(engine: QueryEngine): string {
+  if (engine === 'cassandra') return 'an SQL database (CQL has no equivalent)';
+  return engine === 'postgres'
+    ? 'PostgreSQL 8.4 or later'
+    : 'MySQL 8.0 or later (or MariaDB 10.2 or later)';
+}
+
+/*
+ * What the builder cannot express on an engine. The server refuses these specs with
+ * the reason, and the web builder disables the option with the same text, so the two
+ * cannot drift. MySQL has every feature (version gating above aside).
+ */
+
+/** CAST targets an engine has no faithful equivalent for, with the reason. */
+export const UNSUPPORTED_CASTS: Record<QueryEngine, Partial<Record<CastType, string>>> = {
+  mysql: {},
+  postgres: {
+    unsigned: 'PostgreSQL has no unsigned integers. Convert to a whole number (signed) instead.',
+  },
+  // The Cassandra builder converts with CQL's own CAST targets (cql-query.ts).
+  cassandra: {},
+};
+
+/** Aggregates an engine lacks, or has only from a version on (`minMajor`). */
+export const AGGREGATE_REQUIREMENTS: Record<
+  QueryEngine,
+  Partial<Record<string, { minMajor: number; reason: string }>>
+> = {
+  mysql: {},
+  postgres: { BIT_XOR: { minMajor: 14, reason: 'BIT_XOR needs PostgreSQL 14 or later.' } },
+  cassandra: {},
+};
+
+/** The aggregates CQL has. */
+export const CQL_AGGREGATES = ['COUNT', 'MIN', 'MAX', 'SUM', 'AVG'] as const;
+const CQL_AGGREGATE_NAMES: readonly string[] = CQL_AGGREGATES;
+
+/**
+ * Why an aggregate cannot be used on this server, or null when it can. Unknown
+ * versions pass (the server decides).
+ */
+export function aggregateUnsupported(
+  engine: QueryEngine,
+  fn: string,
+  version: string | null | undefined,
+): string | null {
+  if (engine === 'cassandra') {
+    return CQL_AGGREGATE_NAMES.includes(fn)
+      ? null
+      : `Cassandra has no ${fn}; use ${CQL_AGGREGATE_NAMES.join(', ')}.`;
+  }
+  const need = AGGREGATE_REQUIREMENTS[engine][fn];
+  if (!need) return null;
+  const parts = version ? versionParts(version) : null;
+  if (!parts) return null;
+  return parts[0] >= need.minMajor ? null : `${need.reason} This server runs ${version}.`;
+}
+
+export const castUnsupported = (engine: QueryEngine, as: CastType): string | null =>
+  UNSUPPORTED_CASTS[engine][as] ?? null;
+
+/**
+ * DATE_FORMAT specifiers → PostgreSQL TO_CHAR patterns. `FM` drops the padding
+ * TO_CHAR adds (MySQL's unpadded specifiers, and month/day names, which TO_CHAR pads
+ * to nine characters). Week numbers counted from Sunday (%U, %V, %X), MySQL's mode-1
+ * week (%u) and the 0-based weekday (%w) have no TO_CHAR equivalent.
+ */
+const TO_CHAR_PATTERN: Record<string, string | null> = {
+  a: 'Dy',
+  b: 'Mon',
+  c: 'FMMM',
+  D: 'FMDDth',
+  d: 'DD',
+  e: 'FMDD',
+  f: 'US',
+  H: 'HH24',
+  h: 'HH12',
+  I: 'HH12',
+  i: 'MI',
+  j: 'DDD',
+  k: 'FMHH24',
+  l: 'FMHH12',
+  M: 'FMMonth',
+  m: 'MM',
+  p: 'AM',
+  r: 'HH12:MI:SS AM',
+  S: 'SS',
+  s: 'SS',
+  T: 'HH24:MI:SS',
+  U: null,
+  u: null,
+  V: null,
+  v: 'IW',
+  W: 'FMDay',
+  w: null,
+  X: null,
+  x: 'IYYY',
+  Y: 'YYYY',
+  y: 'YY',
+};
+
+/**
+ * Translates a DATE_FORMAT format (already matching DATE_FORMAT_PATTERN) to a TO_CHAR
+ * format. Literal text is wrapped in double quotes so TO_CHAR copies it as is (the
+ * pattern excludes quotes and backslashes, so it cannot end the quoted run).
+ */
+export function toPgDateFormat(
+  format: string,
+): { ok: true; format: string } | { ok: false; specifier: string } {
+  let out = '';
+  let literal = '';
+  const flush = () => {
+    if (literal) out += `"${literal}"`;
+    literal = '';
+  };
+  for (let i = 0; i < format.length; i++) {
+    const ch = format[i]!;
+    if (ch !== '%') {
+      literal += ch;
+      continue;
+    }
+    const spec = format[++i] ?? '';
+    if (spec === '%') {
+      literal += '%';
+      continue;
+    }
+    const pattern = TO_CHAR_PATTERN[spec];
+    if (!pattern) return { ok: false, specifier: `%${spec}` };
+    flush();
+    out += pattern;
+  }
+  flush();
+  return { ok: true, format: out };
+}
+
+/** Why a DATE_FORMAT format cannot run on this engine, or null. */
+export function dateFormatUnsupported(engine: QueryEngine, format: string): string | null {
+  if (engine !== 'postgres') return null;
+  const result = toPgDateFormat(format);
+  return result.ok
+    ? null
+    : `${result.specifier} has no PostgreSQL equivalent (TO_CHAR); choose another format.`;
 }

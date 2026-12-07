@@ -5,6 +5,7 @@ import {
   OPERATOR_SQL,
   type ConditionOperator,
   type TableInfo,
+  type ExportFormat,
 } from '@jarvis/shared';
 import {
   Columns3,
@@ -388,16 +389,18 @@ export function ExportMenu({
   matching,
   onExport,
   busy,
+  formats = ['csv', 'json'],
 }: {
   selectedCount: number;
   /** Selected rows are exported by primary key; tables without one cannot. */
   canExportSelected: boolean;
   /** Matching rows, when known; null when only estimated. */
   matching: string | null;
-  onExport: (scope: ExportScope, format: 'csv' | 'json') => void;
+  onExport: (scope: ExportScope, format: ExportFormat) => void;
   busy: boolean;
+  /** File formats the engine can write. */
+  formats?: readonly ExportFormat[];
 }) {
-  const formats = ['csv', 'json'] as const;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

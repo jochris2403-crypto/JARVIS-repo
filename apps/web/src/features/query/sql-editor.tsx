@@ -1,4 +1,11 @@
-import { classifySql, maskSql, SQL_MAX_ROWS, type SqlResult } from '@jarvis/shared';
+import {
+  classifySql,
+  getEngine,
+  maskSql,
+  SQL_MAX_ROWS,
+  type DatabaseEngine,
+  type SqlResult,
+} from '@jarvis/shared';
 import {
   CircleAlert,
   CircleCheck,
@@ -24,11 +31,36 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Kbd } from '@/components/ui/kbd';
 import { Spinner } from '@/components/ui/spinner';
 import { cn, formatCount, modKeyLabel } from '@/lib/utils';
+import { useActiveEngine } from '@/hooks/use-module-nav';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useSqlStore } from '@/stores/sql-store';
 import { ResultTable } from './results-panel';
 
 /** The statement the Run button acts on: the selection if there is one, else everything. */
+const PLACEHOLDERS: Record<DatabaseEngine, string> = {
+  mysql:
+    "SELECT * FROM customers WHERE country = 'IN' LIMIT 50;\n\nUPDATE, INSERT, DELETE and DDL work too — you confirm them before they run.\nSelect part of the text to run only that statement.",
+  postgres:
+    "SELECT * FROM customers WHERE country = 'IN' LIMIT 50;\n\nUnqualified names resolve in the schema chosen in the sidebar, then public.\nWrites and DDL work too — you confirm them before they run. Select part of the text to run only that statement.",
+  cassandra:
+    "SELECT * FROM readings WHERE sensor = 'a1' AND day = '2026-12-04' LIMIT 50;\n\nTables resolve in the keyspace chosen in the sidebar. INSERT, UPDATE, DELETE, BATCH and DDL\nwork too — you confirm them before they run. Select part of the text to run only that statement.",
+  clickhouse:
+    'SELECT event_type, count() AS events FROM events WHERE event_date >= today() - 7 GROUP BY event_type ORDER BY events DESC LIMIT 50;\n\nTables resolve in the database chosen in the top bar. INSERT, ALTER, CREATE and other\nstatements work too — you confirm them before they run. Select part of the text to run only that statement.',
+  elasticsearch:
+    'FROM logs-* | WHERE status >= 500 | STATS errors = COUNT(*) BY host | SORT errors DESC | LIMIT 50\n\nES|QL, or a console request like Kibana Dev Tools:\nGET /my-index/_search\n{ "query": { "match": { "message": "timeout" } } }\nWrites (PUT, POST _doc, DELETE) ask for confirmation first.',
+};
+
+const CANCELLED: Record<DatabaseEngine, string> = {
+  mysql: 'MySQL stopped it before it finished. On InnoDB tables a cancelled write is rolled back.',
+  postgres: 'PostgreSQL stopped it before it finished; its transaction was rolled back.',
+  cassandra:
+    'S.T.A.R.K. stopped waiting for it. Cassandra cannot stop a statement already sent, so a write may still be applied.',
+  clickhouse:
+    'ClickHouse was asked to kill it (KILL QUERY). A write that had already started may have inserted part of its data.',
+  elasticsearch:
+    'S.T.A.R.K. stopped waiting for it. A write Elasticsearch had already received may still be applied.',
+};
+
 function statementToRun(textarea: HTMLTextAreaElement | null, text: string): string {
   if (!textarea) return text;
   const { selectionStart, selectionEnd } = textarea;
@@ -40,6 +72,8 @@ function statementToRun(textarea: HTMLTextAreaElement | null, text: string): str
  * DELETE, DDL and everything else is confirmed first and reports what it changed.
  */
 export function SqlEditor({ database }: { database: string }) {
+  const engine = useActiveEngine();
+  const language = getEngine(engine).language;
   const activeId = useConnectionStore((s) => s.activeId);
   const readOnly = useConnectionStore(
     (s) => s.profiles.find((p) => p.id === s.activeId)?.readOnly ?? false,
@@ -97,7 +131,7 @@ export function SqlEditor({ database }: { database: string }) {
         className="flex max-h-[45%] min-h-40 shrink-0 flex-col border-b border-border bg-surface"
       >
         <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border pr-2 pl-3 text-xs">
-          <h2 className="font-semibold">SQL</h2>
+          <h2 className="font-semibold">{language}</h2>
           <span className="text-2xs text-fg-subtle">
             One statement at a time · runs in <span className="font-mono">{database}</span>
           </span>
@@ -127,14 +161,12 @@ export function SqlEditor({ database }: { database: string }) {
         </header>
         <textarea
           ref={editor}
-          aria-label="SQL statement"
+          aria-label={`${language} statement`}
           value={text}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          placeholder={
-            "SELECT * FROM customers WHERE country = 'IN' LIMIT 50;\n\nUPDATE, INSERT, DELETE and DDL work too — you confirm them before they run.\nSelect part of the text to run only that statement."
-          }
+          placeholder={PLACEHOLDERS[engine ?? 'mysql']}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           onSelect={(e) =>
@@ -159,6 +191,7 @@ function Elapsed({ since }: { since: number }) {
 }
 
 function SqlResults() {
+  const engine = useActiveEngine();
   const run = useSqlStore((s) => s.run);
   const cancel = useSqlStore((s) => s.cancel);
 
@@ -202,7 +235,7 @@ function SqlResults() {
         <EmptyState
           icon={CircleSlash}
           title="Statement cancelled"
-          description="MySQL stopped it before it finished. On InnoDB tables a cancelled write is rolled back."
+          description={CANCELLED[engine ?? 'mysql']}
         />
       )}
       {run.status === 'error' && (
@@ -268,6 +301,8 @@ function RowsResult({ result }: { result: Extract<SqlResult, { kind: 'rows' }> }
 }
 
 function OkResult({ result }: { result: Extract<SqlResult, { kind: 'ok' }> }) {
+  // Cassandra does not report affected rows.
+  const counted = useActiveEngine() !== 'cassandra';
   const rows = (n: number) => `${formatCount(n)} row${n === 1 ? '' : 's'}`;
   const verb =
     result.statement === 'INSERT' || result.statement === 'REPLACE'
@@ -291,9 +326,11 @@ function OkResult({ result }: { result: Extract<SqlResult, { kind: 'ok' }> }) {
           <span className="font-normal text-fg-muted"> · {formatCount(result.durationMs)} ms</span>
         </h3>
         <p className="text-sm text-fg">
-          {result.statement === 'UPDATE' && result.changedRows !== null
-            ? `${rows(result.affectedRows)} updated (${formatCount(result.changedRows)} actually changed)`
-            : `${rows(result.affectedRows)} ${verb}`}
+          {!counted
+            ? 'Applied.'
+            : result.statement === 'UPDATE' && result.changedRows !== null
+              ? `${rows(result.affectedRows)} updated (${formatCount(result.changedRows)} actually changed)`
+              : `${rows(result.affectedRows)} ${verb}`}
           {result.insertId !== null && (
             <span className="text-fg-muted">
               {' '}
@@ -304,7 +341,7 @@ function OkResult({ result }: { result: Extract<SqlResult, { kind: 'ok' }> }) {
         {result.info && <p className="font-mono text-2xs text-fg-subtle">{result.info}</p>}
         {result.warningCount > 0 && (
           <p className="text-xs text-warning">
-            MySQL reported {formatCount(result.warningCount)} warning
+            The server reported {formatCount(result.warningCount)} warning
             {result.warningCount === 1 ? '' : 's'}.
           </p>
         )}
@@ -346,7 +383,7 @@ function ConfirmWriteDialog({ database }: { database: string }) {
                   {connectionName ? `${connectionName} / ` : ''}
                   {database}
                 </span>{' '}
-                and is committed as soon as it succeeds. It cannot be undone from JARVIS.
+                and is committed as soon as it succeeds. It cannot be undone from S.T.A.R.K..
               </DialogDescription>
             </div>
           </div>

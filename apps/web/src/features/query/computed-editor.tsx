@@ -8,6 +8,8 @@ import {
   SCALAR_FUNCTIONS,
   SCALAR_FUNCTION_INFO,
   WINDOW_FUNCTIONS,
+  castUnsupported,
+  dateFormatUnsupported,
   type ArithmeticOperator,
   type CastType,
   type DatabaseSchema,
@@ -23,6 +25,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { ConditionGroupEditor } from './condition-editor';
+import { useQueryDialect } from './engine';
 import {
   COMPUTED_KIND_LABEL,
   decodeOperand,
@@ -182,6 +185,7 @@ function ExprEditor({
   arg: ArgFactory;
 }) {
   const { state } = useBuilderScope();
+  const { engine, label: engineLabel } = useQueryDialect();
   const expr = pick.expr;
 
   switch (expr.kind) {
@@ -229,11 +233,19 @@ function ExprEditor({
                     onChange={(e) => setSlot({ kind: 'value', value: e.target.value })}
                     className="w-56"
                   >
-                    {DATE_FORMAT_PRESETS.map((p) => (
-                      <option key={p.format} value={p.format}>
-                        {p.format} → {p.label}
-                      </option>
-                    ))}
+                    {DATE_FORMAT_PRESETS.map((p) => {
+                      const unsupported = dateFormatUnsupported(engine, p.format);
+                      return (
+                        <option
+                          key={p.format}
+                          value={p.format}
+                          disabled={unsupported !== null}
+                          title={unsupported ?? undefined}
+                        >
+                          {p.format} → {p.label}
+                        </option>
+                      );
+                    })}
                   </Select>
                 ) : (
                   arg(`${label} (argument ${i + 1})`, slot.ref, setSlot)
@@ -306,11 +318,22 @@ function ExprEditor({
             onChange={(e) => set({ as: e.target.value as CastType })}
             className="w-44"
           >
-            {CAST_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {CAST_LABEL[t]}
-              </option>
-            ))}
+            {CAST_TYPES.map((t) => {
+              // Shown but disabled, with the reason as its tooltip; the issue list explains
+              // a draft that already uses it (e.g. reopened from a MySQL connection).
+              const unsupported = castUnsupported(engine, t);
+              return (
+                <option
+                  key={t}
+                  value={t}
+                  disabled={unsupported !== null && t !== expr.as}
+                  title={unsupported ?? undefined}
+                >
+                  {CAST_LABEL[t]}
+                  {unsupported ? ` — not available in ${engineLabel}` : ''}
+                </option>
+              );
+            })}
           </Select>
           {expr.as === 'decimal' && (
             <Input

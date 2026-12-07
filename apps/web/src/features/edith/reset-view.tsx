@@ -24,8 +24,9 @@ import {
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import { errorMessage } from '@/lib/errors';
 import { cn, formatRelativeTime } from '@/lib/utils';
-import { useActiveStatus, useEdithStore } from './edith-store';
+import { selectTarget, useActiveStatus, useEdithStore } from './edith-store';
 import { groupStatus, shortSha } from './model';
 import { useGitQuery } from './use-git-query';
 
@@ -59,8 +60,16 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export function ResetView() {
   const status = useActiveStatus();
   const run = useEdithStore((s) => s.run);
+  // Always a commit id: a typed revision (HEAD~5, origin/main) is resolved once, on Use,
+  // so it keeps meaning the same commit while HEAD moves.
   const [target, setTarget] = useState<string | null>(null);
+  /** The revision the user typed for the target, shown beside it. */
+  const [typed, setTyped] = useState<string | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const [typedError, setTypedError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  // The branch's own line by default, so row n is HEAD~n; merged-in commits on request.
+  const [showMerged, setShowMerged] = useState(false);
   const [mode, setMode] = useState<ResetMode>('soft');
   const [backup, setBackup] = useState(true);
   const [consent, setConsent] = useState(false);
@@ -68,8 +77,9 @@ export function ResetView() {
   const [backupAs, setBackupAs] = useState<string | null>(null);
   const [last, setLast] = useState<LastReset | null>(null);
 
-  const recent = useGitQuery<GitLog>((t, signal) =>
-    fetchLog(t, { rev: 'HEAD', limit: 40 }, signal),
+  const recent = useGitQuery<GitLog>(
+    (t, signal) => fetchLog(t, { rev: 'HEAD', limit: 40, firstParent: !showMerged }, signal),
+    [showMerged],
   );
   const picked = useGitQuery<GitLog>(
     (t, signal) => fetchLog(t, { rev: target!, limit: 1 }, signal),
@@ -121,10 +131,33 @@ export function ResetView() {
     );
   }
 
-  const choose = (rev: string) => {
-    setTarget(rev);
-    setDraft(rev);
+  const choose = (hash: string, label: string | null = null) => {
+    setTarget(hash);
+    setTyped(label);
+    setTypedError(null);
+    setDraft(label ?? hash);
     setBackup(true);
+  };
+
+  /** Resolves a typed revision to the commit it names now. */
+  const chooseTyped = async (rev: string) => {
+    const t = selectTarget(useEdithStore.getState());
+    if (!t) return;
+    setResolving(true);
+    setTypedError(null);
+    try {
+      const found = (await fetchLog(t, { rev, limit: 1 })).commits[0];
+      if (!found) throw new Error(`${rev} does not name a commit`);
+      choose(found.hash, found.hash.startsWith(rev) ? null : rev);
+    } catch (error) {
+      setTypedError(
+        /bad revision|unknown revision|ambiguous argument/i.test(errorMessage(error))
+          ? `${rev} does not name a commit in this repository.`
+          : errorMessage(error),
+      );
+    } finally {
+      setResolving(false);
+    }
   };
 
   const confirm = async () => {
@@ -143,6 +176,7 @@ export function ResetView() {
     if (done) {
       setLast({ branch: branchLabel, mode, from, to: commit.hash, backup: backupBranch });
       setTarget(null);
+      setTyped(null);
       setDraft('');
     }
   };
@@ -164,7 +198,7 @@ export function ResetView() {
             className="mt-1.5 flex gap-1.5"
             onSubmit={(e) => {
               e.preventDefault();
-              if (draft.trim()) choose(draft.trim());
+              if (draft.trim()) void chooseTyped(draft.trim());
             }}
           >
             <Input
@@ -175,28 +209,38 @@ export function ResetView() {
               className="h-7 font-mono text-xs"
               spellCheck={false}
             />
-            <Button size="xs" type="submit" className="h-7">
+            <Button size="xs" type="submit" className="h-7" loading={resolving}>
               Use
             </Button>
           </form>
+          {typedError && (
+            <p role="alert" className="mt-1 text-2xs text-danger">
+              {typedError}
+            </p>
+          )}
           {status.upstream && (
             <Button
               size="xs"
               variant="ghost"
               className="mt-1 font-mono"
-              onClick={() => choose(status.upstream!)}
+              onClick={() => void chooseTyped(status.upstream!)}
             >
               {status.upstream}
             </Button>
           )}
         </div>
+        <label className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-2xs text-fg-muted">
+          <Checkbox checked={showMerged} onChange={(e) => setShowMerged(e.target.checked)} />
+          Show commits brought in by merges
+          {!showMerged && <span className="ml-auto text-fg-subtle">row n is HEAD~n</span>}
+        </label>
         <ul className="min-h-0 flex-1 overflow-auto p-1.5" aria-label="Recent commits">
           {recent.loading && !recent.data && (
             <li className="flex items-center gap-2 p-2 text-xs text-fg-muted">
               <Spinner className="size-3.5" /> Reading history…
             </li>
           )}
-          {recent.data?.commits.map((c) => (
+          {recent.data?.commits.map((c, i) => (
             <li key={c.hash}>
               <button
                 type="button"
@@ -221,6 +265,8 @@ export function ResetView() {
                 <span className="min-w-0 flex-1 truncate text-fg">{c.subject}</span>
                 {c.hash === status.head ? (
                   <span className="shrink-0 text-2xs font-medium text-accent">HEAD</span>
+                ) : !showMerged ? (
+                  <span className="shrink-0 font-mono text-2xs text-fg-subtle">HEAD~{i}</span>
                 ) : (
                   <span className="shrink-0 text-2xs text-fg-subtle">
                     {formatRelativeTime(Date.parse(c.authorDate))}
@@ -276,6 +322,12 @@ export function ResetView() {
               <div className="rounded-lg border border-border bg-surface p-3">
                 <p className="text-2xs tracking-wide text-fg-subtle uppercase">Target</p>
                 <p className="mt-1 text-sm text-fg">
+                  {typed && (
+                    <>
+                      <code className="font-mono text-fg-muted">{typed}</code>
+                      <span className="text-fg-subtle"> → </span>
+                    </>
+                  )}
                   <code className="font-mono text-accent">{shortSha(commit.hash)}</code>{' '}
                   {commit.subject}
                 </p>
@@ -447,7 +499,14 @@ function Impact({
             {mode === 'soft' && ' — their changes stay staged.'}
             {mode === 'mixed' && ' — their changes stay in your files, unstaged.'}
             {mode === 'hard' && ' — and their changes disappear from your files.'}
-            <ul className="mt-1 flex max-h-40 flex-col gap-0.5 overflow-auto rounded-md border border-border bg-bg p-1.5 font-mono text-2xs">
+            {leaving.some((c) => c.parents.length > 1) && (
+              <span className="block text-2xs text-fg-subtle">
+                {plural(leaving.filter((c) => c.parents.length > 1).length, 'merge commit')} and the
+                commits they brought in are counted. HEAD~n steps back n commits along the branch's
+                first parent only, so more than n commits can leave.
+              </span>
+            )}
+            <ul className="mt-1 flex max-h-40 flex-col gap-0.5 overflow-auto [&>li]:shrink-0 rounded-md border border-border bg-bg p-1.5 font-mono text-2xs">
               {leaving.map((c) => (
                 <li key={c.hash} className="truncate">
                   <span className="text-fg-subtle">{shortSha(c.hash)}</span>{' '}
@@ -472,7 +531,7 @@ function Impact({
               Uncommitted changes in {plural(tracked.length, 'file')} will be destroyed
             </span>{' '}
             — they were never committed, so no backup can bring them back:
-            <ul className="mt-1 flex max-h-32 flex-col gap-0.5 overflow-auto rounded-md border border-border bg-bg p-1.5 font-mono text-2xs text-fg">
+            <ul className="mt-1 flex max-h-32 flex-col gap-0.5 overflow-auto [&>li]:shrink-0 rounded-md border border-border bg-bg p-1.5 font-mono text-2xs text-fg">
               {tracked.map((e) => (
                 <li key={e.path} className="truncate">
                   {e.path}

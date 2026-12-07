@@ -21,6 +21,7 @@ import { changeCount, LIVE_INTERVALS_MS, type ResultChanges } from './live';
 import { toSpec } from './model';
 import { cn, formatCount, modKeyLabel } from '@/lib/utils';
 import { useQueryStore } from '@/stores/query-store';
+import { useQueryDialect } from './engine';
 
 function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now());
@@ -238,14 +239,16 @@ function ResultGrid({ result }: { result: QueryResult }) {
   const changedAt = useQueryStore((s) => s.live.changedAt);
   const first = result.offset + 1;
   const last = result.offset + result.rowCount;
-  // A full page suggests there may be more; an underfull one is definitely the end.
-  const mayHaveMore = result.rowCount === result.limit;
+  // Cassandra pages forward from a page state (Live is not offered: a page state
+  // belongs to one read). Elsewhere a full page suggests there may be more.
+  const cassandra = useQueryDialect().engine === 'cassandra';
+  const mayHaveMore = cassandra ? Boolean(result.pageState) : result.rowCount === result.limit;
 
   return (
     <>
       <header className="flex h-9 shrink-0 items-center gap-3 border-b border-border bg-surface pr-2 pl-3 text-xs">
         <h2 className="font-semibold">Results</h2>
-        <LiveControls />
+        {!cassandra && <LiveControls />}
         <span role="status" className="text-fg-muted">
           {result.rowCount === 0
             ? 'No rows'
@@ -261,7 +264,8 @@ function ResultGrid({ result }: { result: QueryResult }) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label="Previous page"
+            aria-label={cassandra ? 'First page' : 'Previous page'}
+            title={cassandra ? 'Back to the first page (Cassandra pages forward only)' : undefined}
             disabled={result.offset === 0}
             onClick={() => void page(-1)}
           >

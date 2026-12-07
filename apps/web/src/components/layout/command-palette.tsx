@@ -1,4 +1,4 @@
-import { getModule, MODULES } from '@jarvis/shared';
+import { EDITH_VIEWS, MODULES } from '@jarvis/shared';
 import {
   ArrowRightLeft,
   FilePlus,
@@ -21,10 +21,11 @@ import {
   GitPullRequestArrow,
   MessageSquare,
   Sparkles,
+  ScrollText,
 } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { fridayViewPath, MODULE_HOME, MODULE_NAV } from '@/app/modules';
-import { SETTINGS_PATH } from '@/app/paths';
+import { EDITH_VIEW_ICONS, edithViewPath, fridayViewPath, MODULE_HOME } from '@/app/modules';
+import { useModuleNav } from '@/hooks/use-module-nav';
 import {
   Command,
   CommandEmpty,
@@ -40,24 +41,36 @@ import type { FridayStore } from '@/features/friday/friday-store';
 import { ZONE_ICON, ZONE_LABEL } from '@/features/friday/layout/zones';
 import type * as TerminalStoreModule from '@/features/friday/terminal/terminal-store';
 import { openRebaseOnto } from '@/features/edith/rebase-onto-store';
-import { DOCK_ZONES, toggleTerminal, useDockStore } from '@/features/friday/layout/dock-store';
+import { ZohoCommands } from '@/features/zoho/zoho-commands';
+import { IdeCommands } from '@/features/friday/ide/ide-commands';
+import {
+  DOCK_ZONES,
+  MODULE_PANELS,
+  toggleTerminal,
+  useDockStore,
+} from '@/features/friday/layout/dock-store';
 import { shortcutHint } from '@/features/friday/shortcuts';
 import { useActiveModule } from '@/hooks/use-active-module';
 import { THEMES } from '@/lib/themes';
 import { healthMonitor } from '@/lib/health-monitor';
 import { altKeyLabel, modKeyLabel } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
-import { UI_SCALES, useUiStore } from '@/stores/ui-store';
+import { UI_SCALES, useUiStore, type ThemePreference } from '@/stores/ui-store';
+import { useNames } from '@/lib/names';
 
 /** Global command palette (Mod+K): navigation and application commands. */
 export function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
-  const setTheme = useUiStore((s) => s.setTheme);
+  // Themes open in the Settings preview; Save there applies them.
+  const previewTheme = (theme: ThemePreference) =>
+    useUiStore.getState().setSettingsOpen(true, theme);
   const setUiScale = useUiStore((s) => s.setUiScale);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const navigate = useNavigate();
   const module = useActiveModule();
+  const nav = useModuleNav(module);
+  const n = useNames();
   const profiles = useConnectionStore((s) => s.profiles);
   const activeId = useConnectionStore((s) => s.activeId);
   const connect = useConnectionStore((s) => s.connect);
@@ -87,8 +100,8 @@ export function CommandPalette() {
           <CommandInput placeholder="Search views and commands…" />
           <CommandList>
             <CommandEmpty>No matching commands.</CommandEmpty>
-            <CommandGroup heading={`${getModule(module).name} views`}>
-              {MODULE_NAV[module].map((workspace) => {
+            <CommandGroup heading={`${n.module(module)} views`}>
+              {nav.map((workspace) => {
                 const Icon = workspace.icon;
                 return (
                   <CommandItem
@@ -104,19 +117,41 @@ export function CommandPalette() {
                 );
               })}
             </CommandGroup>
+            {module === 'edith' && (
+              // The views inside each tab (Conflicts, Diff, Reset, Interactive Rebase, Remotes…).
+              <CommandGroup heading={`${n.module('edith')} views inside tabs`}>
+                {EDITH_VIEWS.filter((v) => v.id !== v.tab).map((v) => {
+                  const Icon = EDITH_VIEW_ICONS[v.id];
+                  const tab = n.edithTab(v.tab);
+                  return (
+                    <CommandItem
+                      key={v.id}
+                      value={`${v.label} ${tab} ${v.description}`}
+                      onSelect={run(() => void navigate(edithViewPath(v.id)))}
+                    >
+                      <Icon />
+                      <span>
+                        {tab} › {v.label}
+                      </span>
+                      <span className="truncate text-xs text-fg-subtle">{v.description}</span>
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            )}
             <CommandGroup heading="Modules">
               {MODULES.filter((m) => m.id !== module).map((m) => (
                 <CommandItem
                   key={m.id}
-                  value={`Switch module ${m.shortName} ${m.name} ${m.tagline} ${m.description}`}
+                  value={`Switch module ${m.shortName} ${m.name} ${m.plainName} ${m.tagline} ${m.description}`}
                   onSelect={run(() => void navigate(MODULE_HOME[m.id]))}
                 >
-                  <ArrowRightLeft /> Switch to {m.name}
+                  <ArrowRightLeft /> Switch to {n.module(m.id)}
                   <span className="truncate text-xs text-fg-subtle">{m.description}</span>
                 </CommandItem>
               ))}
             </CommandGroup>
-            {module !== 'jarvis' && (
+            {(module === 'edith' || module === 'friday') && (
               <CommandGroup heading="Git">
                 <CommandItem
                   value="Rebase current branch onto another branch git rebase"
@@ -176,7 +211,7 @@ export function CommandPalette() {
                   <Kbd className="ml-auto">{shortcutHint('toggleTerminal')}</Kbd>
                 </CommandItem>
                 <CommandItem
-                  value="Claude chat AI assistant panel open"
+                  value="Chat AI assistant panel open Claude Copilot"
                   onSelect={run(
                     () =>
                       void import('@/features/friday/chat/chat-focus').then((m) =>
@@ -184,11 +219,11 @@ export function CommandPalette() {
                       ),
                   )}
                 >
-                  <MessageSquare /> Chat with Claude
+                  <MessageSquare /> Chat with the coding agent
                   <Kbd className="ml-auto">{shortcutHint('toggleChat')}</Kbd>
                 </CommandItem>
                 <CommandItem
-                  value="New Claude chat conversation"
+                  value="New chat conversation Claude Copilot"
                   onSelect={run(
                     () =>
                       void import('@/features/friday/chat/chat-client').then((m) => {
@@ -199,7 +234,30 @@ export function CommandPalette() {
                       }),
                   )}
                 >
-                  <MessageSquare /> New Claude chat
+                  <MessageSquare /> New chat
+                </CommandItem>
+                <CommandItem
+                  value="Add selection to chat context AI"
+                  onSelect={run(
+                    () =>
+                      void import('@/features/friday/chat/chat-context').then((m) =>
+                        m.addSelectionToChat(),
+                      ),
+                  )}
+                >
+                  <MessageSquare /> Add the selection to the chat
+                  <Kbd className="ml-auto">{shortcutHint('addToChat')}</Kbd>
+                </CommandItem>
+                <CommandItem
+                  value="Add current file to chat context AI"
+                  onSelect={run(
+                    () =>
+                      void import('@/features/friday/chat/chat-context').then((m) =>
+                        m.addFileToChat(),
+                      ),
+                  )}
+                >
+                  <MessageSquare /> Add the current file to the chat
                 </CommandItem>
                 <CommandItem
                   value="Start Claude Code AI assistant in terminal"
@@ -255,11 +313,38 @@ export function CommandPalette() {
                     </CommandItem>
                   );
                 })}
+                {MODULE_PANELS.map((id) => (
+                  <CommandItem
+                    key={`module-panel-${id}`}
+                    value={`Show hide ${n.module(id)} ${id} module panel in FRIDAY`}
+                    onSelect={run(() => {
+                      const dock = useDockStore.getState();
+                      dock.setModuleOpen(id, !dock.modules[id]);
+                    })}
+                  >
+                    <LayoutPanelLeft /> Show / hide the {n.module(id)} panel
+                  </CommandItem>
+                ))}
                 <CommandItem
                   value="Reset panel layout default"
                   onSelect={run(() => useDockStore.getState().resetLayout())}
                 >
                   <LayoutPanelLeft /> Reset the panel layout
+                </CommandItem>
+              </CommandGroup>
+            )}
+            {module === 'friday' && <IdeCommands run={run} />}
+            {module === 'friday' && <ZohoCommands run={run} />}
+            {module === 'friday' && (
+              <CommandGroup heading="Output">
+                <CommandItem
+                  value="Show / hide the output: toggle output panel problems debug console log channel"
+                  onSelect={run(() => {
+                    const dock = useDockStore.getState();
+                    dock.setOutputOpen(!dock.outputOpen);
+                  })}
+                >
+                  <ScrollText /> Show / hide the output
                 </CommandItem>
               </CommandGroup>
             )}
@@ -298,21 +383,21 @@ export function CommandPalette() {
               </CommandGroup>
             )}
             <CommandGroup heading="Appearance">
-              <CommandItem value="Theme Dark" onSelect={run(() => setTheme('dark'))}>
+              <CommandItem value="Theme Dark" onSelect={run(() => previewTheme('dark'))}>
                 <Moon /> Theme: Dark
               </CommandItem>
-              <CommandItem value="Theme Light" onSelect={run(() => setTheme('light'))}>
+              <CommandItem value="Theme Light" onSelect={run(() => previewTheme('light'))}>
                 <Sun /> Theme: Light
               </CommandItem>
-              <CommandItem value="Theme System" onSelect={run(() => setTheme('system'))}>
+              <CommandItem value="Theme System" onSelect={run(() => previewTheme('system'))}>
                 <Monitor /> Theme: Match system
               </CommandItem>
-              {THEMES.filter((t) => t.group === 'marvel').map((t) => (
+              {THEMES.filter((t) => t.group === 'palette').map((t) => (
                 <CommandItem
                   key={t.id}
-                  value={`Marvel theme ${t.label}`}
-                  keywords={['marvel']}
-                  onSelect={run(() => setTheme(t.id))}
+                  value={`Theme ${t.label}`}
+                  keywords={['palette', t.description]}
+                  onSelect={run(() => previewTheme(t.id))}
                 >
                   <ThemeSwatch colors={t.swatch} /> Theme: {t.label}
                 </CommandItem>
@@ -334,7 +419,7 @@ export function CommandPalette() {
               </CommandItem>
               <CommandItem
                 value="Open settings preferences"
-                onSelect={run(() => void navigate(SETTINGS_PATH))}
+                onSelect={run(() => useUiStore.getState().setSettingsOpen(true))}
               >
                 <Settings /> Open settings
                 <Shortcut keys={[modKeyLabel, ',']} />

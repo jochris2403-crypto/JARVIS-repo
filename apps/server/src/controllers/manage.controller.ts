@@ -3,19 +3,29 @@ import {
   manageApplyRequestSchema,
   managePreviewRequestSchema,
   type CharsetList,
+  type CqlKeyspaceObjects,
+  type ManagedKeyspaceList,
   type ManageApplyResult,
   type ManagePreview,
   type ManagedDatabase,
+  type PgSchemaList,
+  type PgSchemaObjects,
 } from '@jarvis/shared';
 import { z } from 'zod';
 import { parseInput } from '../middleware/validate.js';
 import type { ManageService } from '../services/manage.service.js';
 
 const idSchema = z.uuid();
+const keyspaceNameSchema = z.string().min(1).max(256);
+const pgSchemaNameSchema = z.string().min(1).max(128);
 
 export interface ManageController {
   databases: RequestHandler;
   charsets: RequestHandler;
+  keyspaces: RequestHandler;
+  keyspaceObjects: RequestHandler;
+  pgSchemas: RequestHandler;
+  pgSchemaObjects: RequestHandler;
   preview: RequestHandler;
   apply: RequestHandler;
 }
@@ -34,6 +44,40 @@ export function createManageController(service: ManageService): ManageController
       res.json(result satisfies CharsetList);
     },
 
+    /** Cassandra: keyspaces with replication and object counts, plus the cluster's data centres. */
+    keyspaces: async (req, res) => {
+      const result = await service.cassandra.keyspaces(parseInput(idSchema, req.params.id));
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(result satisfies ManagedKeyspaceList);
+    },
+
+    /** Cassandra: tables (with options), views, indexes, types, functions and aggregates of a keyspace. */
+    keyspaceObjects: async (req, res) => {
+      const result = await service.cassandra.objects(
+        parseInput(idSchema, req.params.id),
+        parseInput(keyspaceNameSchema, req.params.keyspace),
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(result satisfies CqlKeyspaceObjects);
+    },
+
+    /** PostgreSQL: the database's schemas with object counts and sizes, plus roles. */
+    pgSchemas: async (req, res) => {
+      const result = await service.postgres.schemas(parseInput(idSchema, req.params.id));
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(result satisfies PgSchemaList);
+    },
+
+    /** PostgreSQL: tables (columns, constraints, indexes, triggers), views, functions, sequences and types of a schema. */
+    pgSchemaObjects: async (req, res) => {
+      const result = await service.postgres.objects(
+        parseInput(idSchema, req.params.id),
+        parseInput(pgSchemaNameSchema, req.params.schema),
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(result satisfies PgSchemaObjects);
+    },
+
     preview: async (req, res) => {
       const connectionId = parseInput(idSchema, req.params.id);
       const { operation } = parseInput(managePreviewRequestSchema, req.body);
@@ -43,8 +87,15 @@ export function createManageController(service: ManageService): ManageController
 
     apply: async (req, res) => {
       const connectionId = parseInput(idSchema, req.params.id);
-      const { operation, confirm, confirmText } = parseInput(manageApplyRequestSchema, req.body);
-      const result = await service.apply(connectionId, operation, { confirm, confirmText });
+      const { operation, confirm, confirmText, expectedStatements } = parseInput(
+        manageApplyRequestSchema,
+        req.body,
+      );
+      const result = await service.apply(connectionId, operation, {
+        confirm,
+        confirmText,
+        expectedStatements,
+      });
       res.json(result satisfies ManageApplyResult);
     },
   };

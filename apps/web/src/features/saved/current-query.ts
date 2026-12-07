@@ -3,6 +3,7 @@ import { useConnectionStore } from '@/stores/connection-store';
 import { useQueryStore } from '@/stores/query-store';
 import { useSqlStore } from '@/stores/sql-store';
 import { toBuilderBlob } from './builder-blob';
+import { names } from '@/lib/names';
 
 export interface CurrentQuery {
   connectionId: string;
@@ -15,13 +16,17 @@ export interface CurrentQuery {
 }
 
 /**
- * The query on screen in the Query Builder, ready to save — or a reason it cannot be
+ * The query on screen in the Workshop, ready to save — or a reason it cannot be
  * saved yet. Visual queries keep their builder state plus the last generated SQL.
  */
 export function currentQuery(): CurrentQuery | { problem: string } {
   const { activeId, activeDatabase } = useConnectionStore.getState();
-  if (!activeId || !activeDatabase) return { problem: 'Open a connection and a database first.' };
+  if (!activeId || !activeDatabase) return { problem: 'Open a connection first.' };
   const { mode, text } = useSqlStore.getState();
+  if (mode === 'browse')
+    return {
+      problem: `Switch the ${names().workspace('query')} to Build or SQL to save a query.`,
+    };
   if (mode === 'sql') {
     const sql = text.trim();
     if (!sql) return { problem: 'Type a statement in the editor first.' };

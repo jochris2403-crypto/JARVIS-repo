@@ -1,10 +1,12 @@
 import {
+  API_PREFIX,
   gitActionResultSchema,
   gitCommitDetailSchema,
   gitConfigIdentitySchema,
   gitConflictVersionsSchema,
   gitDiffSchema,
   gitFileContentSchema,
+  gitBrowseResultSchema,
   gitInfoSchema,
   gitJobSchema,
   gitLogSchema,
@@ -38,6 +40,7 @@ import {
   gitFileSaveResultSchema,
   gitSearchResultSchema,
   type GitIdentityInput,
+  type GitBrowseResult,
   type GitInfo,
   type GitJob,
   type GitLog,
@@ -82,17 +85,36 @@ export interface RepoTarget {
 /** Local git commands can be slow on big repositories; network ones run as jobs. */
 const GIT_TIMEOUT_MS = 120_000;
 
+/**
+ * The target of files opened outside the repositories (Zoho Services' deployments):
+ * their path is absolute, and they are read and saved through `/zoho/files`.
+ */
+export const EXTERNAL_FILES_REPO = 'external-files';
+export const isExternalTarget = (target: RepoTarget) => target.repoId === EXTERNAL_FILES_REPO;
+
 function url(
   target: RepoTarget,
   sub: string,
   query: Record<string, string | number | undefined> = {},
 ) {
+  if (isExternalTarget(target)) {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(query))
+      if (v !== undefined && v !== '') params.set(k, String(v));
+    const qs = params.toString();
+    return `/zoho/files${sub}${qs ? `?${qs}` : ''}`;
+  }
   const params = new URLSearchParams();
   if (target.worktree) params.set('worktree', target.worktree);
   for (const [k, v] of Object.entries(query))
     if (v !== undefined && v !== '') params.set(k, String(v));
   const qs = params.toString();
   return `/git/repos/${target.repoId}${sub}${qs ? `?${qs}` : ''}`;
+}
+
+/** Address of a working-tree file's bytes (images, PDFs, media), for `src` attributes and fetch. */
+export function rawFileUrl(target: RepoTarget, path: string): string {
+  return `${API_PREFIX}${url(target, '/raw', { path })}`;
 }
 
 const action = (target: RepoTarget, sub: string, body: unknown = {}): Promise<GitActionResult> =>
@@ -111,6 +133,19 @@ export const fetchGitInfo = (): Promise<GitInfo> =>
   apiRequest('/git/info', { schema: gitInfoSchema });
 export const fetchRepos = (): Promise<GitRepo[]> =>
   apiRequest('/git/repos', { schema: z.array(gitRepoSchema) });
+/** The folders inside a folder on the server (its home when left out), to pick a path. */
+export const browseFolders = (path?: string, signal?: AbortSignal): Promise<GitBrowseResult> =>
+  apiRequest(`/git/browse${path ? `?path=${encodeURIComponent(path)}` : ''}`, {
+    schema: gitBrowseResultSchema,
+    signal,
+  });
+/** Git repositories inside a folder, with the id of those already in the list. */
+export const fetchNestedRepos = (repoId: string) =>
+  apiRequest(`/git/repos/${encodeURIComponent(repoId)}/nested`, {
+    schema: z.array(
+      z.object({ path: z.string(), name: z.string(), repoId: z.string().nullable() }),
+    ),
+  });
 export const addRepo = (input: GitRepoAddInput): Promise<GitRepo> =>
   apiRequest('/git/repos', {
     method: 'POST',
@@ -144,13 +179,14 @@ export const discardPaths = (t: RepoTarget, input: GitPathsInput) => action(t, '
 export const applyPatch = (t: RepoTarget, input: GitPatchInput) => action(t, '/apply-patch', input);
 
 export interface DiffRequest {
-  source: 'unstaged' | 'staged' | 'commit' | 'range';
+  source: 'unstaged' | 'staged' | 'worktree' | 'commit' | 'range';
   path?: string;
   commit?: string;
   from?: string;
   to?: string;
   ignoreWhitespace?: boolean;
   context?: number;
+  mergeBase?: boolean;
 }
 
 export const fetchDiff = (
@@ -167,19 +203,28 @@ export const fetchDiff = (
       to: req.to,
       ignoreWhitespace: req.ignoreWhitespace ? '1' : undefined,
       context: req.context,
+      mergeBase: req.mergeBase ? '1' : undefined,
     }),
     { schema: gitDiffSchema, signal, timeoutMs: GIT_TIMEOUT_MS },
   );
+const externalSaveSchema = z.object({ hash: z.string(), size: z.number().int() });
 export const fetchFile = (t: RepoTarget, path: string): Promise<GitFileContent> =>
   apiRequest(url(t, '/file', { path }), { schema: gitFileContentSchema });
 /** Saves a file. With `expectedHash`, refuses (409) if the file changed on disk since it was read. */
 export const saveFile = (t: RepoTarget, input: GitFileWriteInput): Promise<GitFileSaveResult> =>
-  apiRequest(url(t, '/file'), {
-    method: 'PUT',
-    body: input,
-    schema: gitFileSaveResultSchema,
-    timeoutMs: GIT_TIMEOUT_MS,
-  });
+  isExternalTarget(t)
+    ? apiRequest(url(t, '/file'), {
+        method: 'PUT',
+        body: input,
+        schema: externalSaveSchema,
+        timeoutMs: GIT_TIMEOUT_MS,
+      }).then((r) => ({ ...r, status: null as unknown as GitFileSaveResult['status'] }))
+    : apiRequest(url(t, '/file'), {
+        method: 'PUT',
+        body: input,
+        schema: gitFileSaveResultSchema,
+        timeoutMs: GIT_TIMEOUT_MS,
+      });
 export const listFiles = (t: RepoTarget, signal?: AbortSignal): Promise<GitFileList> =>
   apiRequest(url(t, '/files'), { schema: gitFileListSchema, signal, timeoutMs: GIT_TIMEOUT_MS });
 export const renameFile = (t: RepoTarget, input: GitFileRenameInput) =>

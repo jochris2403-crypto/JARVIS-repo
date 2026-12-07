@@ -24,6 +24,7 @@ import type {
   GitFileSaveResult,
   GitFileWriteInput,
   GitIdentityInput,
+  GitBrowseResult,
   GitInfo,
   GitJob,
   GitLog,
@@ -81,6 +82,7 @@ import type { RepoStore, StoredRepo } from '../storage/repo-store.js';
 const NETWORK_TIMEOUT_MS = 15 * 60_000;
 const MAX_DIFF_BYTES = 8 * 1024 * 1024;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_RAW_BYTES = 50 * 1024 * 1024;
 /** Quick-open lists at most this many files. */
 const MAX_LIST_FILES = 50_000;
 /** Search stops after this many matching lines, and this many per file. */
@@ -93,7 +95,20 @@ const REBASE_DIR = 'stark-rebase';
 export interface GitContext {
   repo: StoredRepo;
   cwd: string;
+  /** False for a plain folder: git commands are refused, files still work. */
+  git: boolean;
 }
+
+/** Whether `dir` is the top of a Git working tree (`.git` is a folder, or a file in a worktree). */
+export function isGitFolder(dir: string): boolean {
+  return fs.existsSync(path.join(dir, '.git'));
+}
+
+/** Folders listed at most by one browse. */
+const BROWSE_MAX = 2000;
+
+/** Folders never listed when walking a plain folder. */
+const WALK_SKIP = new Set(['.git', 'node_modules']);
 
 /** Quotes a value for the POSIX shell git uses to run editors. */
 function shellQuote(value: string): string {
@@ -119,6 +134,23 @@ function isBinary(buffer: Buffer): boolean {
 export class GitService {
   readonly jobs = new GitJobs();
   private readonly locks = new RepoLocks();
+  private readonly repoListeners = new Set<() => void>();
+
+  /** Calls `listener` whenever a repository is added, renamed or removed. */
+  onReposChanged(listener: () => void): () => void {
+    this.repoListeners.add(listener);
+    return () => this.repoListeners.delete(listener);
+  }
+
+  private reposChanged() {
+    for (const listener of this.repoListeners) {
+      try {
+        listener();
+      } catch {
+        // A listener's failure is its own.
+      }
+    }
+  }
 
   constructor(
     private readonly store: RepoStore,
@@ -158,8 +190,76 @@ export class GitService {
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  /**
+   * Git repositories inside a folder (two levels down, not into node_modules or other
+   * repositories), with the id of each one already in the list. E.D.I.T.H. offers them
+   * when the folder itself has no Git, such as a workspace holding cloned projects.
+   */
+  nestedRepos(repoId: string): { path: string; name: string; repoId: string | null }[] {
+    const root = this.store.get(repoId).path;
+    const found: { path: string; name: string; repoId: string | null }[] = [];
+    const visit = (dir: string, depth: number) => {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        if (!e.isDirectory() || WALK_SKIP.has(e.name) || e.name.startsWith('.')) continue;
+        const sub = path.join(dir, e.name);
+        if (isGitFolder(sub)) {
+          found.push({ path: sub, name: e.name, repoId: this.store.findByPath(sub)?.id ?? null });
+        } else if (depth < 2) visit(sub, depth + 1);
+      }
+    };
+    if (isDirectory(root)) visit(root, 1);
+    return found.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  /**
+   * The folders inside one folder (never files or their contents), to pick a project
+   * from instead of typing its path. Starts at the home folder.
+   */
+  browse(dir: string | undefined, hidden = false): GitBrowseResult {
+    const home = os.homedir();
+    const raw = dir?.trim() ? dir.trim() : home;
+    if (!path.isAbsolute(raw)) throw new AppError('BAD_REQUEST', 'Enter an absolute folder path');
+    const target = path.resolve(raw);
+    if (!isDirectory(target)) throw new AppError('NOT_FOUND', `${target} is not a folder`);
+    const parent = path.dirname(target);
+    const base = {
+      path: target,
+      parent: parent === target ? null : parent,
+      home,
+      git: isGitFolder(target),
+    };
+    let names: fs.Dirent[];
+    try {
+      names = fs.readdirSync(target, { withFileTypes: true });
+    } catch {
+      // macOS keeps Desktop, Documents, Downloads and others from apps it has not allowed.
+      return { ...base, unreadable: true, truncated: false, entries: [] };
+    }
+    const entries: GitBrowseResult['entries'] = [];
+    for (const e of names) {
+      if (!hidden && e.name.startsWith('.')) continue;
+      const sub = path.join(target, e.name);
+      // A link counts when it leads to a folder.
+      if (!(e.isDirectory() || (e.isSymbolicLink() && isDirectory(sub)))) continue;
+      entries.push({ name: e.name, path: sub, git: isGitFolder(sub) });
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    return {
+      ...base,
+      unreadable: false,
+      truncated: entries.length > BROWSE_MAX,
+      entries: entries.slice(0, BROWSE_MAX),
+    };
+  }
+
   private toRepo(repo: StoredRepo): GitRepo {
-    return { ...repo, available: isDirectory(repo.path) };
+    return { ...repo, available: isDirectory(repo.path), git: isGitFolder(repo.path) };
   }
 
   async addRepo(input: GitRepoAddInput): Promise<GitRepo> {
@@ -168,19 +268,26 @@ export class GitService {
       throw new AppError('BAD_REQUEST', 'Enter an absolute folder path');
     }
     if (!isDirectory(target)) {
-      if (!input.init) throw new AppError('NOT_FOUND', `No folder at ${target}`);
+      if (!input.init && !input.create) throw new AppError('NOT_FOUND', `No folder at ${target}`);
       fs.mkdirSync(target, { recursive: true });
     }
-    let top = await this.topLevel(target);
-    if (!top) {
-      if (!input.init) {
-        throw new AppError('BAD_REQUEST', `${target} is not a Git repository`, {
-          details: { reason: 'not-a-repo' },
-        });
-      }
-      await runGit(['init'], { cwd: target });
-      top = await this.topLevel(target);
-      if (!top) throw new AppError('GIT_FAILED', 'git init did not create a repository');
+    let top: string;
+    if (input.init) {
+      // E.D.I.T.H.'s "New repository": the folder itself becomes a repository.
+      if (!isGitFolder(target)) await runGit(['init'], { cwd: target });
+      const found = await this.topLevel(target);
+      if (!found) throw new AppError('GIT_FAILED', 'git init did not create a repository');
+      top = found;
+    } else if (isGitFolder(target)) {
+      top = (await this.topLevel(target)) ?? fs.realpathSync(target);
+    } else {
+      // A folder inside a repository opens that repository; anything else opens as a plain
+      // folder. Never `git init` here: a workspace of projects is not itself a repository.
+      const found = await this.topLevel(target).catch(() => null);
+      // A repository at or above the home folder (dotfiles) does not swallow its folders.
+      const home = safeRealpath(os.homedir()) ?? os.homedir();
+      const inside = found && !(home === found || home.startsWith(found + path.sep)) ? found : null;
+      top = inside && !input.create ? inside : fs.realpathSync(target);
     }
     const existing = this.store.findByPath(top);
     if (existing) {
@@ -188,7 +295,9 @@ export class GitService {
         details: { id: existing.id },
       });
     }
-    return this.toRepo(this.store.add(input.name ?? path.basename(top), top));
+    const added = this.toRepo(this.store.add(input.name ?? path.basename(top), top));
+    this.reposChanged();
+    return added;
   }
 
   /** The working tree's top level, or null when `dir` is not inside a repository. */
@@ -207,11 +316,14 @@ export class GitService {
   }
 
   renameRepo(id: string, name: string): GitRepo {
-    return this.toRepo(this.store.update(id, { name }));
+    const renamed = this.toRepo(this.store.update(id, { name }));
+    this.reposChanged();
+    return renamed;
   }
 
   removeRepo(id: string): void {
     this.store.remove(id);
+    this.reposChanged();
   }
 
   clone(input: GitCloneInput): GitJob {
@@ -250,17 +362,19 @@ export class GitService {
     if (!fs.existsSync(repo.path)) {
       throw new AppError('NOT_FOUND', `The folder ${repo.path} no longer exists`);
     }
-    if (!worktree || path.resolve(worktree) === repo.path) return { repo, cwd: repo.path };
-    const worktrees = await this.worktrees({ repo, cwd: repo.path });
+    const git = isGitFolder(repo.path);
+    if (!worktree || path.resolve(worktree) === repo.path) return { repo, cwd: repo.path, git };
+    const worktrees = await this.worktrees({ repo, cwd: repo.path, git });
     const wanted = path.resolve(worktree);
     const match = worktrees.find(
       (w) => w.path === wanted || safeRealpath(w.path) === safeRealpath(wanted),
     );
     if (!match) throw new AppError('NOT_FOUND', 'That worktree does not belong to this repository');
-    return { repo, cwd: match.path };
+    return { repo, cwd: match.path, git };
   }
 
   private git(ctx: GitContext, args: string[], options: Partial<GitRunOptions> = {}) {
+    requireGit(ctx);
     return runGit(args, { cwd: ctx.cwd, ...options });
   }
 
@@ -272,6 +386,7 @@ export class GitService {
   // ── Status ────────────────────────────────────────────────────────────────
 
   async status(ctx: GitContext): Promise<GitStatus> {
+    if (!ctx.git) return plainStatus(ctx.cwd);
     const [st, dirs] = await Promise.all([
       this.git(
         ctx,
@@ -459,13 +574,19 @@ export class GitService {
       case 'staged':
         args = ['diff', '--cached', ...opts, ...tail];
         break;
+      case 'worktree':
+        args = ['diff', ...opts, 'HEAD', ...tail];
+        break;
       case 'commit':
         if (!query.commit) throw new AppError('BAD_REQUEST', 'Choose a commit');
         args = ['show', '--format=', '--diff-merges=first-parent', ...opts, query.commit, ...tail];
         break;
       case 'range':
         if (!query.from || !query.to) throw new AppError('BAD_REQUEST', 'Choose both revisions');
-        args = ['diff', ...opts, query.from, query.to, ...tail];
+        args =
+          query.mergeBase === '1'
+            ? ['diff', ...opts, `${query.from}...${query.to}`, ...tail]
+            : ['diff', ...opts, query.from, query.to, ...tail];
         break;
     }
     const r = await this.git(ctx, args, { okCodes, maxOutputBytes: MAX_DIFF_BYTES });
@@ -504,6 +625,17 @@ export class GitService {
     }
     if (!stat.isFile()) throw new AppError('BAD_REQUEST', 'Not a file');
     if (stat.size > MAX_FILE_BYTES) {
+      // A large image, video or archive can still be previewed from its bytes (`rawFile`).
+      const head = Buffer.alloc(8000);
+      const fd = fs.openSync(full, 'r');
+      try {
+        fs.readSync(fd, head, 0, head.length, 0);
+      } finally {
+        fs.closeSync(fd);
+      }
+      if (isBinary(head)) {
+        return { path: file, content: null, binary: true, size: stat.size, hash: null, utf8: true };
+      }
       throw new AppError('BAD_REQUEST', 'The file is too large to open here (over 5 MB)');
     }
     const buffer = fs.readFileSync(full);
@@ -518,6 +650,26 @@ export class GitService {
       // Invalid UTF-8 decodes lossily; saving that text would change bytes the user never touched.
       utf8: text === null || Buffer.from(text, 'utf8').equals(buffer),
     };
+  }
+
+  /**
+   * A working-tree file's bytes, for viewers of images, PDFs, audio and video.
+   * Up to 50 MB; the route sets the content type from the extension.
+   */
+  rawFile(ctx: GitContext, file: string): { full: string; size: number } {
+    const full = this.resolveInside(ctx, file);
+    this.assertNoEscapingLink(ctx, full);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(full);
+    } catch {
+      throw new AppError('NOT_FOUND', `${file} does not exist`);
+    }
+    if (!stat.isFile()) throw new AppError('BAD_REQUEST', 'Not a file');
+    if (stat.size > MAX_RAW_BYTES) {
+      throw new AppError('BAD_REQUEST', 'The file is too large to preview here (over 50 MB)');
+    }
+    return { full, size: stat.size };
   }
 
   writeFile(ctx: GitContext, input: GitFileWriteInput): Promise<GitFileSaveResult> {
@@ -567,6 +719,7 @@ export class GitService {
 
   /** Every non-ignored file: tracked ones still on disk, plus untracked ones. */
   async listFiles(ctx: GitContext): Promise<GitFileList> {
+    if (!ctx.git) return this.walkFiles(ctx.cwd);
     const [all, deleted] = await Promise.all([
       this.git(
         ctx,
@@ -586,9 +739,77 @@ export class GitService {
     };
   }
 
+  /**
+   * A plain folder's files: walked on disk (no links followed, `.git` and `node_modules`
+   * skipped). A Git repository inside it lists its own files with `git ls-files`, so its
+   * `.gitignore` is honoured.
+   */
+  private async walkFiles(root: string): Promise<GitFileList> {
+    const files: string[] = [];
+    let truncated = false;
+    const nested = async (dir: string, prefix: string) => {
+      try {
+        const r = await runGit(
+          ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate'],
+          { cwd: dir, env: { GIT_OPTIONAL_LOCKS: '0' }, maxOutputBytes: 64 * 1024 * 1024 },
+        );
+        for (const f of r.stdout.split('\0')) {
+          if (!f) continue;
+          if (files.length >= MAX_LIST_FILES) {
+            truncated = true;
+            return;
+          }
+          if (fs.existsSync(path.join(dir, f))) files.push(prefix + f);
+        }
+      } catch {
+        await walk(dir, prefix, true);
+      }
+    };
+    const walk = async (dir: string, prefix: string, skipNestedCheck = false): Promise<void> => {
+      if (truncated) return;
+      if (!skipNestedCheck && prefix && isGitFolder(dir)) return nested(dir, prefix);
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (truncated) return;
+        if (WALK_SKIP.has(entry.name)) continue;
+        const rel = prefix + entry.name;
+        // Dirent reports links as links: neither followed nor listed as folders.
+        if (entry.isDirectory()) await walk(path.join(dir, entry.name), `${rel}/`);
+        else if (entry.isFile() || entry.isSymbolicLink()) {
+          if (files.length >= MAX_LIST_FILES) {
+            truncated = true;
+            return;
+          }
+          files.push(rel);
+        }
+      }
+    };
+    await walk(root, '');
+    return { files: files.sort(), truncated };
+  }
+
   /** `git grep` across tracked and untracked files (ignored ones excluded). */
   async search(ctx: GitContext, query: GitSearchQuery): Promise<GitSearchResult> {
-    const args = ['grep', '--untracked', '--null', '-n', '--column', '-I', '--no-color'];
+    // A plain folder: `--no-index` searches the files on disk, nested repositories
+    // included, honouring every `.gitignore` on the way.
+    const args = ctx.git
+      ? ['grep', '--untracked', '--null', '-n', '--column', '-I', '--no-color']
+      : [
+          'grep',
+          '--no-index',
+          '--exclude-standard',
+          '--null',
+          '-n',
+          '--column',
+          '-I',
+          '--no-color',
+        ];
     args.push(query.regex === '1' ? '-E' : '-F');
     if (query.case !== '1') args.push('-i');
     if (query.word === '1') args.push('-w');
@@ -600,7 +821,10 @@ export class GitService {
       .map((g) => g.trim())
       .filter(Boolean);
     for (const glob of globs) args.push(`:(glob)${glob.includes('/') ? glob : `**/${glob}`}`);
-    const r = await this.git(ctx, args, {
+    // Like the file list, a plain folder's search leaves out node_modules.
+    if (!ctx.git) args.push(':(exclude,glob)**/node_modules/**');
+    const r = await runGit(args, {
+      cwd: ctx.cwd,
       okCodes: [0, 1],
       env: { GIT_OPTIONAL_LOCKS: '0' },
       maxOutputBytes: 16 * 1024 * 1024,
@@ -1341,4 +1565,33 @@ function safeRealpath(p: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Refuses a git command in a plain folder with a message the UI can show as is. */
+export function requireGit(ctx: Pick<GitContext, 'git' | 'cwd'>): void {
+  if (!ctx.git) {
+    throw new AppError('BAD_REQUEST', `Git is not initialised in ${ctx.cwd}`, {
+      details: { reason: 'not-a-repo' },
+    });
+  }
+}
+
+/** The status of a plain folder: nothing to stage, no branch. */
+function plainStatus(root: string): GitStatus {
+  return {
+    root,
+    branch: null,
+    head: null,
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    entries: [],
+    operation: null,
+    rebase: null,
+    pickHead: null,
+    mergeHead: null,
+    pendingMessage: null,
+    stashCount: 0,
+    isLinkedWorktree: false,
+  };
 }

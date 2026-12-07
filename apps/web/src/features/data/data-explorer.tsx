@@ -1,4 +1,10 @@
-import type { Cell, DatabaseSchema, TableInfo } from '@jarvis/shared';
+import {
+  getEngine,
+  type Cell,
+  type DatabaseSchema,
+  type ExportFormat,
+  type TableInfo,
+} from '@jarvis/shared';
 import {
   ChevronFirst,
   ChevronLast,
@@ -21,9 +27,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { prepareExport } from '@/api/query';
-import { WORKSPACE_ICONS } from '@/app/workspace-icons';
 import { schemaObjectPath } from '@/app/paths';
-import { structurePath } from '@/features/structure/paths';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -59,36 +63,57 @@ import {
 } from './spec';
 import { ColumnChooser, ExportMenu, FilterBuilder } from './toolbar';
 import { useTableData } from './use-table-data';
+import { CassandraBrowser } from './cassandra-browser';
+import { ElasticBrowser } from './elastic-browser';
+import { useActiveEngine } from '@/hooks/use-module-nav';
+import { ModeSwitch } from '@/features/query/mode-switch';
 
 /**
- * The Data Explorer workspace (PROMPT.md §9): browse a table's rows with server-side
- * paging, sorting, filtering and search. The table (and any filters handed over by a
+ * The Workshop's Browse mode (PROMPT.md §9): a table's rows with server-side paging,
+ * sorting, filtering and search. The table (and any filters handed over by a
  * foreign-key link) live in the URL.
  */
 export function DataExplorer({ schema }: { schema: DatabaseSchema }) {
   const [params] = useSearchParams();
   const tableName = params.get(DATA_TABLE_PARAM);
   const table = tableName ? schema.tables.find((t) => t.name === tableName) : undefined;
-  const Icon = WORKSPACE_ICONS.data;
+  const engine = useActiveEngine();
+  const nouns = getEngine(engine);
 
   return (
     <div className="flex h-full flex-col bg-bg">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
-        <Icon className="size-4 text-accent" />
-        <h1 className="text-sm font-semibold">Data Explorer</h1>
+        <ModeSwitch />
         <Badge tone="accent" className="font-mono">
           {schema.database}
         </Badge>
         <TableSwitcher schema={schema} current={table?.name ?? null} />
+        {engine && !getEngine(engine).editRows && (
+          <Badge tone="warning" className="ml-1">
+            <Lock className="size-2.5" /> Read-only
+          </Badge>
+        )}
       </header>
-      {table ? (
+      {table && engine === 'cassandra' ? (
+        <CassandraBrowser
+          key={`${schema.database}:${table.name}`}
+          keyspace={schema.database}
+          table={table}
+        />
+      ) : table && engine === 'elasticsearch' ? (
+        <ElasticBrowser
+          key={`${schema.database}:${table.name}`}
+          cluster={schema.database}
+          table={table}
+        />
+      ) : table ? (
         // Keyed: a different table starts with fresh selection, record and page state.
         <TableBrowser key={`${schema.database}:${table.name}`} schema={schema} table={table} />
       ) : tableName ? (
         <div className="flex flex-1 items-center justify-center">
           <EmptyState
             icon={CircleAlert}
-            title="Table not found"
+            title={`${capitalize(nouns.tableNoun)} not found`}
             description={
               <>
                 <span className="font-mono text-fg">{tableName}</span> is not in{' '}
@@ -106,18 +131,19 @@ export function DataExplorer({ schema }: { schema: DatabaseSchema }) {
 
 function TableSwitcher({ schema, current }: { schema: DatabaseSchema; current: string | null }) {
   const navigate = useNavigate();
+  const engine = getEngine(useActiveEngine());
   return (
     <Select
-      aria-label="Table"
+      aria-label={capitalize(engine.tableNoun)}
       className="ml-2 w-56"
       value={current ?? ''}
       onChange={(e) => void navigate(dataPath(e.target.value || null))}
     >
-      <option value="">Choose a table…</option>
+      <option value="">Choose {article(engine.tableNoun)}…</option>
       {schema.tables.map((t) => (
         <option key={t.name} value={t.name}>
           {t.name}
-          {t.type === 'view' ? ' (view)' : ''}
+          {t.type === 'view' ? ` (${engine.id === 'elasticsearch' ? 'alias' : 'view'})` : ''}
         </option>
       ))}
     </Select>
@@ -126,6 +152,9 @@ function TableSwitcher({ schema, current }: { schema: DatabaseSchema; current: s
 
 function TablePicker({ schema }: { schema: DatabaseSchema }) {
   const navigate = useNavigate();
+  const engine = getEngine(useActiveEngine());
+  const elastic = engine.id === 'elasticsearch';
+  const viewLabel = elastic ? 'Alias' : 'View';
   const [filter, setFilter] = useState('');
   const shown = schema.tables.filter((t) =>
     t.name.toLowerCase().includes(filter.trim().toLowerCase()),
@@ -135,8 +164,8 @@ function TablePicker({ schema }: { schema: DatabaseSchema }) {
       <div className="flex flex-1 items-center justify-center">
         <EmptyState
           icon={Table2}
-          title="No tables"
-          description={`${schema.database} has no tables or views to browse.`}
+          title={`No ${engine.tableNounPlural}`}
+          description={`${schema.database} has no ${engine.tableNounPlural} to browse.`}
         />
       </div>
     );
@@ -144,24 +173,28 @@ function TablePicker({ schema }: { schema: DatabaseSchema }) {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 overflow-y-auto px-6 py-6">
       <div>
-        <h2 className="text-sm font-semibold">Choose a table to browse</h2>
+        <h2 className="text-sm font-semibold">
+          Choose {article(engine.tableNoun)} to {elastic ? 'search' : 'browse'}
+        </h2>
         <p className="text-xs text-fg-muted">
-          Rows are read a page at a time; filters, sorting and search run on the server.
+          {elastic
+            ? 'Documents are searched a page at a time with the Lucene query syntax; sorting runs on the cluster.'
+            : `${capitalize(engine.rowNounPlural)} are read a page at a time; filters, sorting and search run on the server.`}
         </p>
       </div>
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-subtle" />
         <input
           type="search"
-          aria-label="Find a table"
-          placeholder="Find a table"
+          aria-label={`Find ${article(engine.tableNoun)}`}
+          placeholder={`Find ${article(engine.tableNoun)}`}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           className="h-8 w-full rounded-md border border-border-strong bg-surface-raised pr-3 pl-8 text-sm placeholder:text-fg-subtle focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         />
       </div>
       <ul
-        aria-label="Tables"
+        aria-label={capitalize(engine.tableNounPlural)}
         className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface"
       >
         {shown.map((t) => {
@@ -175,17 +208,22 @@ function TablePicker({ schema }: { schema: DatabaseSchema }) {
               >
                 <RowIcon className="size-3.5 text-fg-subtle" />
                 <span className="font-mono text-fg">{t.name}</span>
-                {t.type === 'view' && <Badge>View</Badge>}
+                {t.type === 'view' && <Badge>{viewLabel}</Badge>}
+                {elastic && t.engine === 'data stream' && <Badge>Data stream</Badge>}
                 <span className="ml-auto font-mono text-fg-subtle tabular-nums">
-                  {t.rowEstimate === null ? '' : `≈ ${formatCount(t.rowEstimate)} rows · `}
-                  {t.columns.length} columns
+                  {t.rowEstimate === null
+                    ? ''
+                    : `≈ ${formatCount(t.rowEstimate)} ${engine.rowNounPlural} · `}
+                  {t.columns.length} {engine.columnNounPlural}
                 </span>
               </button>
             </li>
           );
         })}
         {shown.length === 0 && (
-          <li className="px-3 py-4 text-xs text-fg-muted">No table matches “{filter}”.</li>
+          <li className="px-3 py-4 text-xs text-fg-muted">
+            No {engine.tableNoun} matches “{filter}”.
+          </li>
         )}
       </ul>
     </div>
@@ -365,7 +403,7 @@ function TableBrowser({ schema, table }: { schema: DatabaseSchema; table: TableI
 
   // ── Export ──
   const [exporting, setExporting] = useState(false);
-  const runExport = async (scope: ExportScope, format: 'csv' | 'json') => {
+  const runExport = async (scope: ExportScope, format: ExportFormat) => {
     setExporting(true);
     try {
       const selectedKeys = [...selection.values()].filter(
@@ -401,11 +439,14 @@ function TableBrowser({ schema, table }: { schema: DatabaseSchema; table: TableI
     (s) => s.profiles.find((p) => p.id === connectionId)?.readOnly === true,
   );
   const identity = keyColumns(table);
-  const lockReason = readOnlyConnection
-    ? 'This connection is read-only. Edit the connection to allow changes.'
-    : table.type === 'view'
-      ? 'Views are read-only here: edit the rows of the underlying table.'
-      : null;
+  const engine = getEngine(useActiveEngine());
+  const lockReason = !engine.editRows
+    ? `Editing rows is not available for ${engine.label} connections yet; its data is read-only here. Use the ${engine.language} editor to change it.`
+    : readOnlyConnection
+      ? 'This connection is read-only. Edit the connection to allow changes.'
+      : table.type === 'view'
+        ? 'Views are read-only here: edit the rows of the underlying table.'
+        : null;
   const canInsert = lockReason === null;
   const canEditRows = canInsert && addressable;
   const rowsLockReason =
@@ -477,7 +518,13 @@ function TableBrowser({ schema, table }: { schema: DatabaseSchema; table: TableI
             ) : (
               <span
                 className="font-mono text-fg tabular-nums"
-                title={total?.exact ? 'Exact count' : 'InnoDB estimate'}
+                title={
+                  total?.exact
+                    ? 'Exact count'
+                    : engine.id === 'postgres'
+                      ? 'Planner estimate'
+                      : 'InnoDB estimate'
+                }
               >
                 {describeTotal ?? '—'}
               </span>
@@ -523,13 +570,7 @@ function TableBrowser({ schema, table }: { schema: DatabaseSchema; table: TableI
           )}
           <button
             type="button"
-            onClick={() =>
-              void navigate(
-                table.type === 'table'
-                  ? structurePath(table.name)
-                  : schemaObjectPath({ kind: table.type, name: table.name }),
-              )
-            }
+            onClick={() => void navigate(schemaObjectPath({ kind: table.type, name: table.name }))}
             className="ml-auto inline-flex items-center gap-1 text-accent hover:underline"
           >
             <ListTree className="size-3" /> Structure
@@ -632,13 +673,17 @@ function TableBrowser({ schema, table }: { schema: DatabaseSchema; table: TableI
               }
               onReset={() => resetLayout(key)}
             />
-            <ExportMenu
-              selectedCount={selection.size}
-              canExportSelected={addressable}
-              matching={describeTotal && total?.exact ? describeTotal : null}
-              busy={exporting}
-              onExport={(scope, format) => void runExport(scope, format)}
-            />
+            {engine.exportData && (
+              <ExportMenu
+                selectedCount={selection.size}
+                canExportSelected={addressable}
+                matching={describeTotal && total?.exact ? describeTotal : null}
+                busy={exporting}
+                // INSERT statements are written in PostgreSQL's dialect only.
+                formats={engine.id === 'postgres' ? ['csv', 'json', 'sql'] : ['csv', 'json']}
+                onExport={(scope, format) => void runExport(scope, format)}
+              />
+            )}
             <Button
               size="icon-sm"
               variant="ghost"
@@ -892,4 +937,13 @@ function TableBrowser({ schema, table }: { schema: DatabaseSchema; table: TableI
       />
     </div>
   );
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** "a table", "an index". */
+function article(noun: string): string {
+  return `${/^[aeiou]/i.test(noun) ? 'an' : 'a'} ${noun}`;
 }

@@ -1,12 +1,17 @@
+import { getEngine } from '@jarvis/shared';
+import { activeEngine } from '@/hooks/use-module-nav';
 import {
   ClipboardCopy,
   Code2,
+  Eraser,
+  Trash2,
   Hash,
   Network,
   Rows3,
   PanelRightOpen,
   Plus,
   RefreshCw,
+  TextCursorInput,
   type LucideIcon,
 } from 'lucide-react';
 import { useNavigate, type NavigateFunction } from 'react-router';
@@ -18,12 +23,14 @@ import { errorMessage } from '@/lib/errors';
 import { notify } from '@/lib/notify';
 import { formatCount } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
-import { useErdStore } from '@/stores/erd-store';
 import { useQueryStore } from '@/stores/query-store';
 import { useSqlStore } from '@/stores/sql-store';
 import { dataPath } from '@/features/data/paths';
+import { relationshipsPath } from '@/features/erd/paths';
+import { structurePath } from '@/features/structure/paths';
 import { useExplorerStore } from './explorer-store';
 import type { ObjectRef } from './tree-model';
+import { names } from '@/lib/names';
 
 export interface ObjectAction {
   id: string;
@@ -84,11 +91,15 @@ export function useObjectActions(ref: ObjectRef): ObjectAction[] {
 /** As `useObjectActions`, for callers that resolve the object when a menu opens. */
 export function objectActions(ref: ObjectRef, navigate: NavigateFunction): ObjectAction[] {
   const isTableLike = ref.kind === 'table' || ref.kind === 'view';
+  const engineId = activeEngine();
+  const engine = getEngine(engineId);
+  const quoteName = (name: string) =>
+    engineId && engineId !== 'mysql' ? `"${name.replace(/"/g, '""')}"` : quote(name);
 
   const actions: ObjectAction[] = [
     {
       id: 'open',
-      label: 'Open in Schema Explorer',
+      label: `Open in ${names().workspace('schema')}`,
       icon: PanelRightOpen,
       run: () => void navigate(schemaObjectPath(ref)),
     },
@@ -108,37 +119,82 @@ export function objectActions(ref: ObjectRef, navigate: NavigateFunction): Objec
         icon: Rows3,
         run: () => void navigate(dataPath(ref.name)),
       },
-      {
-        id: 'erd',
-        label: 'Show in Relationship Designer',
-        icon: Network,
-        run: () => {
-          useErdStore.getState().requestFocus([ref.name]);
-          void navigate(workspacePath('relationships'));
-        },
-      },
-      {
-        id: 'query',
-        label: 'Add to query',
-        icon: Plus,
-        run: () => {
-          const { activeId, schema } = useConnectionStore.getState();
-          if (!schema) return;
-          const query = useQueryStore.getState();
-          query.ensureContext(`${activeId}:${schema.database}`);
-          query.update((builder) => addTable(builder, schema, ref.name));
-          // The table goes into the visual builder, so show it even if SQL mode was last used.
-          useSqlStore.getState().setMode('visual');
-          void navigate(workspacePath('query'));
-        },
-      },
-      {
-        id: 'count',
-        label: 'Count rows exactly',
-        icon: Hash,
-        run: () => void countRowsExactly(ref.name),
-      },
+      ...(engine.workspaces.includes('relationships')
+        ? [
+            {
+              id: 'erd',
+              label: `Show in ${names().workspace('relationships')}`,
+              icon: Network,
+              run: () => void navigate(relationshipsPath(ref.name)),
+            },
+          ]
+        : []),
+      ...(engine.visualQuery
+        ? [
+            {
+              id: 'query',
+              label: 'Add to query',
+              icon: Plus,
+              run: () => {
+                const { activeId, schema } = useConnectionStore.getState();
+                if (!schema) return;
+                const query = useQueryStore.getState();
+                query.ensureContext(`${activeId}:${schema.database}`);
+                query.update((builder) => addTable(builder, schema, ref.name));
+                // The table goes into the visual builder, so show it even if SQL mode was last used.
+                useSqlStore.getState().setMode('visual');
+                void navigate(workspacePath('query'));
+              },
+            },
+          ]
+        : []),
+      // Counting a Cassandra table reads every partition: not offered.
+      ...(engineId !== 'cassandra'
+        ? [
+            {
+              id: 'count',
+              label: 'Count rows exactly',
+              icon: Hash,
+              run: () => void countRowsExactly(ref.name),
+            },
+          ]
+        : []),
     );
+  }
+
+  // Table changes open as Schematics dialogs from the URL, on every engine.
+  if (ref.kind === 'table') {
+    const { profiles, activeId } = useConnectionStore.getState();
+    const readOnly = profiles.find((p) => p.id === activeId)?.readOnly ?? false;
+    // Engines without DDL tools (ClickHouse, Elasticsearch) change objects in the Workshop.
+    if (!readOnly && engine.ddlTools) {
+      actions.push(
+        ...(engineId !== 'cassandra'
+          ? [
+              {
+                id: 'rename',
+                label: 'Rename…',
+                icon: TextCursorInput,
+                separated: true,
+                run: () => void navigate(structurePath(ref.name, 'rename')),
+              },
+            ]
+          : []),
+        {
+          id: 'truncate',
+          label: 'Truncate…',
+          icon: Eraser,
+          separated: engineId === 'cassandra',
+          run: () => void navigate(structurePath(ref.name, 'truncate')),
+        },
+        {
+          id: 'drop',
+          label: 'Drop…',
+          icon: Trash2,
+          run: () => void navigate(structurePath(ref.name, 'drop')),
+        },
+      );
+    }
   }
 
   actions.push({
@@ -157,7 +213,7 @@ export function objectActions(ref: ObjectRef, navigate: NavigateFunction): Objec
         const context = currentContext();
         if (!context) return;
         void copy(
-          `SELECT * FROM ${quote(context.database)}.${quote(ref.name)} LIMIT 100;`,
+          `SELECT * FROM ${quoteName(context.database)}.${quoteName(ref.name)} LIMIT 100;`,
           'SELECT statement',
         );
       },

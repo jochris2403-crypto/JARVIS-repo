@@ -18,11 +18,11 @@ let api: FakeApi;
 /** Starts with an open connection whose default database is `shop`. */
 async function renderQueryBuilder() {
   render(
-    <MemoryRouter initialEntries={['/query']}>
+    <MemoryRouter initialEntries={['/query?mode=visual']}>
       <AppRoutes />
     </MemoryRouter>,
   );
-  await screen.findByRole('heading', { level: 1, name: 'Query Builder' });
+  await screen.findByRole('heading', { level: 1, name: 'Workshop' });
   return userEvent.setup();
 }
 
@@ -54,6 +54,7 @@ beforeEach(() => {
         ssl: { enabled: false, rejectUnauthorized: true },
         connectTimeoutMs: 10000,
         readOnly: false,
+        engine: 'mysql',
         hasPassword: true,
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z',
@@ -368,7 +369,7 @@ describe('live mode', () => {
     expect(within(results).getByText('Ada')).toBeInTheDocument();
   });
 
-  it('stops polling when you leave the Query Builder', async () => {
+  it('stops polling when you leave the Workshop', async () => {
     const { user, results } = await runCustomers();
     await user.click(within(results).getByRole('switch', { name: 'Live' }));
     useQueryStore.getState().setLiveInterval(1000);

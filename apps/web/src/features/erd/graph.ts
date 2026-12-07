@@ -295,6 +295,111 @@ export function computeHighlight(
   return { roles, edges };
 }
 
+/** How a related table is reached from the table being looked at. */
+export type Direction = 'parent' | 'child' | 'many';
+
+export interface RelatedTable {
+  table: string;
+  /** Relative to `through`: a parent of it, a child of it, or linked many-to-many. */
+  direction: Direction;
+  /** 1 for direct neighbours, 2 for their neighbours, and so on. */
+  depth: number;
+  /** The table it is reached from (the focused table at depth 1). */
+  through: string;
+  rel: ErdRelationship;
+}
+
+export interface Relations {
+  related: RelatedTable[];
+  /** Foreign keys from the table to itself (e.g. `parent_id`). */
+  selfReferences: ErdRelationship[];
+}
+
+/**
+ * The tables related to `table` for a mode, each with the relationship that
+ * reaches it. `direct` lists every relationship touching the table (two
+ * foreign keys to one parent are two entries); the transitive modes walk
+ * breadth first and list each table once, at its nearest depth.
+ */
+export function relatedTables(
+  relationships: readonly ErdRelationship[],
+  table: string,
+  mode: HighlightMode,
+): Relations {
+  const selfReferences = relationships.filter((r) => r.parent === table && r.child === table);
+  const links = relationships.filter((r) => r.parent !== r.child);
+  const steps = (from: string): Omit<RelatedTable, 'depth'>[] => {
+    const out: Omit<RelatedTable, 'depth'>[] = [];
+    for (const rel of links) {
+      const many = rel.source === 'many-to-many';
+      // Ancestors and descendants follow foreign keys only; a many-to-many link has no direction.
+      if (many && (mode === 'parents' || mode === 'children')) continue;
+      if (rel.child === from && mode !== 'children')
+        out.push({ table: rel.parent, direction: many ? 'many' : 'parent', through: from, rel });
+      if (rel.parent === from && mode !== 'parents')
+        out.push({ table: rel.child, direction: many ? 'many' : 'child', through: from, rel });
+    }
+    return out;
+  };
+
+  if (mode === 'direct') {
+    return { related: steps(table).map((s) => ({ ...s, depth: 1 })), selfReferences };
+  }
+  const related: RelatedTable[] = [];
+  const seen = new Set([table]);
+  let frontier = [table];
+  for (let depth = 1; frontier.length > 0; depth++) {
+    const next: string[] = [];
+    for (const from of frontier) {
+      for (const step of steps(from)) {
+        if (seen.has(step.table)) continue;
+        seen.add(step.table);
+        next.push(step.table);
+        related.push({ ...step, depth });
+      }
+    }
+    frontier = next;
+  }
+  return { related, selfReferences };
+}
+
+/**
+ * What a one-table view draws: the table, the tables `relatedTables` finds, and
+ * the relationships among them that fit the mode (in `direct` mode only those
+ * touching the table; ancestors and descendants follow foreign keys only).
+ */
+export function focusHighlight(
+  relationships: readonly ErdRelationship[],
+  table: string,
+  mode: HighlightMode,
+  relations: Relations = relatedTables(relationships, table, mode),
+): Highlight {
+  const roles: Record<string, Role> = {};
+  for (const entry of relations.related) {
+    const role: Role =
+      mode === 'parents'
+        ? 'parent'
+        : mode === 'children'
+          ? 'child'
+          : entry.depth > 1 || entry.direction === 'many'
+            ? 'connected'
+            : entry.direction;
+    const before = roles[entry.table];
+    roles[entry.table] =
+      before && before !== role && (before === 'parent' || before === 'child') ? 'both' : role;
+  }
+  roles[table] = 'selected';
+
+  const edges: Highlight['edges'] = {};
+  for (const rel of relationships) {
+    if (!(rel.parent in roles && rel.child in roles)) continue;
+    if (mode === 'direct' && rel.parent !== table && rel.child !== table) continue;
+    if ((mode === 'parents' || mode === 'children') && rel.source === 'many-to-many') continue;
+    edges[rel.id] = 'normal';
+  }
+  return { roles, edges };
+}
+
 /**
  * Orders tables so each one, where possible, follows a table it is linked to
  * by a real foreign key — the order in which the query builder can join them.

@@ -1,3 +1,4 @@
+import { ZohoStatusItems } from '@/features/zoho/zoho-status';
 import { RefreshCw } from 'lucide-react';
 import { StatusDot, type StatusTone } from '@/components/ui/status-dot';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -41,6 +42,7 @@ export function StatusBar() {
       {apiStatus === 'online' && latencyMs !== null && (
         <span className="font-mono tabular-nums">{latencyMs} ms</span>
       )}
+      <ZohoStatusItems />
       <span className="ml-auto font-mono">{version ? `v${version}` : ''}</span>
     </footer>
   );

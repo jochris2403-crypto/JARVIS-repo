@@ -14,10 +14,15 @@ function systemPrefersDark() {
   return window.matchMedia(DARK_QUERY).matches;
 }
 
+/** Whether the OS asks for dark mode, kept up to date. */
+export function useSystemPrefersDark(): boolean {
+  return useSyncExternalStore(subscribe, systemPrefersDark, () => true);
+}
+
 /** The theme actually rendered, after resolving the `system` preference. */
 function useResolvedThemeId(): ThemeId {
   const preference = useUiStore((s) => s.theme);
-  const prefersDark = useSyncExternalStore(subscribe, systemPrefersDark, () => true);
+  const prefersDark = useSystemPrefersDark();
   if (preference === 'system') return prefersDark ? 'dark' : 'light';
   return preference;
 }

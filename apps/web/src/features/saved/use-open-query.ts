@@ -6,7 +6,7 @@ import { useSavedStore } from './saved-store';
 
 /**
  * Opens (or opens and runs) a query from history or the saved list, then shows the
- * Query Builder. Resolves to whether it opened. `savedId` names the saved query being
+ * Workshop. Resolves to whether it opened. `savedId` names the saved query being
  * opened (so Save can offer to update it); opening anything else forgets it.
  */
 export function useOpenQuery() {

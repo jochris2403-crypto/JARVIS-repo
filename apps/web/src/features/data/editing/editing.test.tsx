@@ -25,6 +25,7 @@ const profile = (readOnly: boolean): ConnectionProfile => ({
   ssl: { enabled: false, rejectUnauthorized: true },
   connectTimeoutMs: 10000,
   readOnly,
+  engine: 'mysql',
   hasPassword: true,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',

@@ -9,7 +9,7 @@ import { create } from 'zustand';
 import { newId } from '@/features/query/model';
 
 /*
- * Changes staged in the Data Explorer, per table, until they are reviewed and applied in
+ * Changes staged in Browse mode, per table, until they are reviewed and applied in
  * one transaction. They live in memory only (not persisted): reloading the page drops them.
  */
 

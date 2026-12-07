@@ -14,15 +14,16 @@ async function downloadText(
   return { name: download.suggestedFilename(), text: fs.readFileSync(path, 'utf8') };
 }
 
-test.describe('data explorer', () => {
+test.describe('Workshop: Browse mode', () => {
   test.skip(!mysqlConfigured, 'needs the dev MySQL instance (npm run db:init)');
 
   test('browses a table: search, header filters, sort, literal % and _', async ({ page }) => {
     await connectToDemoDatabase(page, 'Data');
     await page.goto('/schema?object=table%3AContactDetails');
     await page.getByRole('button', { name: 'Browse data' }).click();
-    await expect(page).toHaveURL(/\/data\?table=ContactDetails$/);
-    await expect(page.getByRole('heading', { level: 1, name: 'Data Explorer' })).toBeVisible();
+    await expect(page).toHaveURL(/\/query\?table=ContactDetails$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Workshop' })).toBeVisible();
+    await expect(page.getByRole('radio', { name: 'Browse' })).toBeChecked();
     await expect(bodyRows(page)).toHaveCount(4);
     await expect(page.getByText('Rows 1–4 of 4')).toBeVisible();
 
@@ -55,7 +56,7 @@ test.describe('data explorer', () => {
 
   test('opens a record and follows foreign keys both ways', async ({ page }) => {
     await connectToDemoDatabase(page, 'Record');
-    await page.goto('/data?table=ContactPhones');
+    await page.goto('/query?mode=browse&table=ContactPhones');
     await expect(bodyRows(page)).toHaveCount(4);
     await page.getByRole('button', { name: 'Open row 1' }).click();
     const record = page.getByRole('complementary', { name: 'Record' });
@@ -82,7 +83,7 @@ test.describe('data explorer', () => {
 
   test('exports all matching rows and a selection as real files', async ({ page }) => {
     await connectToDemoDatabase(page, 'Export');
-    await page.goto('/data?table=ContactDetails');
+    await page.goto('/query?mode=browse&table=ContactDetails');
     await expect(bodyRows(page)).toHaveCount(4);
 
     const csv = await downloadText(page, async () => {
@@ -111,7 +112,7 @@ test.describe('data explorer', () => {
   test('copies selected cells and remembers hidden columns', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await connectToDemoDatabase(page, 'Copy');
-    await page.goto('/data?table=ContactDetails');
+    await page.goto('/query?mode=browse&table=ContactDetails');
     await expect(bodyRows(page)).toHaveCount(4);
 
     const cell = (row: number, col: number) =>

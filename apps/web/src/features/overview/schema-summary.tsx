@@ -1,4 +1,10 @@
-import type { DatabaseOverview, DatabaseSchema, TableInfo } from '@jarvis/shared';
+import {
+  getEngine,
+  type DatabaseEngine,
+  type DatabaseOverview,
+  type DatabaseSchema,
+  type TableInfo,
+} from '@jarvis/shared';
 import {
   Blocks,
   Eye,
@@ -23,10 +29,12 @@ import {
 } from '@/features/history/history-format';
 import { useOpenQuery } from '@/features/saved/use-open-query';
 import { cn, formatBytes, formatCount, formatDuration, formatRelativeTime } from '@/lib/utils';
+import { useActiveEngine } from '@/hooks/use-module-nav';
 import { useConnectionStore } from '@/stores/connection-store';
 import { schemaMetrics, tableBytes, type SchemaMetrics } from './metrics';
 import { RelationshipMap } from './relationship-map';
 import { useDatabaseOverview, useRecentRuns } from './use-overview-data';
+import { WorkspaceName } from '@/components/names';
 
 const LIST_LIMIT = 10;
 
@@ -57,14 +65,22 @@ function Dashboard({
     schema.loadedAt,
   );
   const server = overview.status === 'ready' ? overview.data : null;
+  const engine = getEngine(useActiveEngine());
+  const mysql = engine.id === 'mysql';
+  const cassandra = engine.id === 'cassandra';
+  // Engines without foreign keys (ClickHouse, Elasticsearch) skip the relationship cards.
+  const relational = engine.workspaces.includes('relationships');
   const size = server?.sizes
     ? server.sizes.dataBytes + server.sizes.indexBytes
     : metrics.dataBytes + metrics.indexBytes;
 
   const stats: { label: string; value: string; hint?: string }[] = [
-    { label: 'Tables', value: formatCount(metrics.tables) },
-    { label: 'Views', value: formatCount(metrics.views) },
-    { label: 'Columns', value: formatCount(metrics.columns) },
+    { label: capitalize(engine.tableNounPlural), value: formatCount(metrics.tables) },
+    {
+      label: engine.id === 'elasticsearch' ? 'Aliases' : 'Views',
+      value: formatCount(metrics.views),
+    },
+    { label: capitalize(engine.columnNounPlural), value: formatCount(metrics.columns) },
     { label: 'Relationships', value: formatCount(metrics.relationships) },
     {
       label: 'Routines',
@@ -72,19 +88,44 @@ function Dashboard({
       hint: `${metrics.procedures} procedures, ${metrics.functions} functions`,
     },
     { label: 'Triggers', value: formatCount(metrics.triggers) },
-    {
-      label: 'Events',
-      value: server && server.eventCount !== null ? formatCount(server.eventCount) : '—',
-      hint: server && server.eventCount === null ? 'Not readable by this account' : undefined,
-    },
-    { label: 'Size', value: formatBytes(size), hint: 'Data + indexes, as MySQL reports it' },
-  ];
+    ...(mysql
+      ? [
+          {
+            label: 'Events',
+            value: server && server.eventCount !== null ? formatCount(server.eventCount) : '—',
+            hint: server && server.eventCount === null ? 'Not readable by this account' : undefined,
+          },
+        ]
+      : []),
+    cassandra
+      ? {
+          label: 'Size',
+          value: '—',
+          hint: 'Cassandra reports sizes per node (nodetool tablestats)',
+        }
+      : {
+          label: 'Size',
+          value: formatBytes(size),
+          hint: `Data + indexes, as ${engine.label} reports it`,
+        },
+  ].filter(
+    (s) =>
+      !(s.label === 'Relationships' && !engine.workspaces.includes('relationships')) &&
+      !((s.label === 'Routines' || s.label === 'Triggers') && !engine.routines),
+  );
 
   return (
     <div className="flex flex-col gap-4">
       <dl
         aria-label="Schema totals"
-        className="grid grid-cols-4 gap-px overflow-hidden rounded-lg border border-border bg-border shadow-raised lg:grid-cols-8"
+        className={cn(
+          'grid grid-cols-4 gap-px overflow-hidden rounded-lg border border-border bg-border shadow-raised',
+          stats.length === 8
+            ? 'lg:grid-cols-8'
+            : stats.length === 7
+              ? 'lg:grid-cols-7'
+              : 'lg:grid-cols-6',
+        )}
       >
         {stats.map(({ label, value, hint }) => (
           <div key={label} className="bg-surface px-3 py-2.5" title={hint}>
@@ -96,63 +137,85 @@ function Dashboard({
 
       <div className="grid gap-4 lg:grid-cols-2">
         <ServerCard overview={overview} onReload={reload} />
-        <StorageCard metrics={metrics} server={server} />
-        <Card title="Largest tables" note="Data + indexes">
-          {metrics.largest.length === 0 ? (
-            <Empty>No table sizes are reported.</Empty>
-          ) : (
-            <BarList
-              items={metrics.largest.map(({ table, bytes }) => ({
-                key: table.name,
-                label: table.name,
-                value: bytes,
-                display: formatBytes(bytes),
-                detail:
-                  table.rowEstimate === null
-                    ? undefined
-                    : `≈ ${formatCount(table.rowEstimate)} rows`,
-              }))}
+        {!cassandra && <StorageCard metrics={metrics} server={server} engine={engine.id} />}
+        {!cassandra && (
+          <Card
+            title={`Largest ${engine.tableNounPlural}`}
+            note={
+              engine.id === 'elasticsearch'
+                ? 'Store size, replicas included'
+                : engine.id === 'clickhouse'
+                  ? 'Bytes on disk'
+                  : 'Data + indexes'
+            }
+          >
+            {metrics.largest.length === 0 ? (
+              <Empty>No table sizes are reported.</Empty>
+            ) : (
+              <BarList
+                items={metrics.largest.map(({ table, bytes }) => ({
+                  key: table.name,
+                  label: table.name,
+                  value: bytes,
+                  display: formatBytes(bytes),
+                  detail:
+                    table.rowEstimate === null
+                      ? undefined
+                      : `≈ ${formatCount(table.rowEstimate)} ${engine.rowNounPlural}`,
+                }))}
+              />
+            )}
+          </Card>
+        )}
+        {!cassandra && relational && (
+          <Card title="Most connected tables" note="Declared foreign keys">
+            <RelationshipMap schema={schema} degrees={metrics.mostConnected} />
+            {metrics.mostConnected.length > 0 && (
+              <BarList
+                items={metrics.mostConnected.map((d) => ({
+                  key: d.name,
+                  label: d.name,
+                  value: d.total,
+                  display: formatCount(d.total),
+                  detail: `${d.outgoing} out · ${d.incoming} in`,
+                }))}
+              />
+            )}
+          </Card>
+        )}
+        {(relational || cassandra) && (
+          <Card title="Worth a look">
+            <NameList
+              title="Tables without a primary key"
+              tone="warning"
+              tables={metrics.withoutPrimaryKey}
+              empty="Every table has a primary key."
             />
-          )}
-        </Card>
-        <Card title="Most connected tables" note="Declared foreign keys">
-          <RelationshipMap schema={schema} degrees={metrics.mostConnected} />
-          {metrics.mostConnected.length > 0 && (
-            <BarList
-              items={metrics.mostConnected.map((d) => ({
-                key: d.name,
-                label: d.name,
-                value: d.total,
-                display: formatCount(d.total),
-                detail: `${d.outgoing} out · ${d.incoming} in`,
-              }))}
-            />
-          )}
-        </Card>
-        <Card title="Worth a look">
-          <NameList
-            title="Tables without a primary key"
-            tone="warning"
-            tables={metrics.withoutPrimaryKey}
-            empty="Every table has a primary key."
-          />
-          <NameList
-            title="Tables without relationships"
-            tables={metrics.withoutRelationships}
-            empty="Every table references or is referenced by another."
-          />
-        </Card>
-        <Card title="Engines and collations">
-          <Chips title="Storage engines" items={metrics.engines} unit="table" />
-          <Chips title="Table collations" items={metrics.tableCollations} unit="table" />
-          {server && !server.unavailable.includes('collations') && (
-            <Chips
-              title="Column collations"
-              items={server.columnCollations.map((c) => ({ name: c.collation, tables: c.columns }))}
-              unit="column"
-            />
-          )}
-        </Card>
+            {!cassandra && (
+              <NameList
+                title="Tables without relationships"
+                tables={metrics.withoutRelationships}
+                empty="Every table references or is referenced by another."
+              />
+            )}
+          </Card>
+        )}
+        {mysql && (
+          <Card title="Engines and collations">
+            <Chips title="Storage engines" items={metrics.engines} unit="table" />
+            <Chips title="Table collations" items={metrics.tableCollations} unit="table" />
+            {server && !server.unavailable.includes('collations') && (
+              <Chips
+                title="Column collations"
+                items={server.columnCollations.map((c) => ({
+                  name: c.collation,
+                  tables: c.columns,
+                }))}
+                unit="column"
+              />
+            )}
+          </Card>
+        )}
       </div>
 
       <RecentRuns connectionId={connectionId} database={schema.database} />
@@ -211,6 +274,7 @@ function ServerCard({
   overview: ReturnType<typeof useDatabaseOverview>['state'];
   onReload: () => void;
 }) {
+  const engineId = useActiveEngine() ?? 'mysql';
   const action = (
     <Button size="icon-xs" variant="ghost" aria-label="Refresh server status" onClick={onReload}>
       <RefreshCw />
@@ -235,6 +299,7 @@ function ServerCard({
     );
   }
   const o = overview.data;
+  const genericStatus = engineId === 'clickhouse' || engineId === 'elasticsearch';
   const uptime = o.server.uptimeSeconds;
   const questions = statusValue(o, 'Questions');
   const maxConnections = variableValue(o, 'max_connections');
@@ -279,12 +344,21 @@ function ServerCard({
   if (bytesIn !== null && bytesOut !== null) {
     rows.push(['Traffic', `${formatBytes(bytesIn)} in · ${formatBytes(bytesOut)} out`]);
   }
-  if (o.charset || o.collation) {
-    rows.push(['Database default', [o.charset, o.collation].filter(Boolean).join(' · ')]);
+  if ((o.charset || o.collation) && engineId !== 'elasticsearch') {
+    rows.push([
+      engineId === 'clickhouse' ? 'Database engine' : 'Database default',
+      [o.charset, o.collation].filter(Boolean).join(' · '),
+    ]);
   }
   const engine = variableValue(o, 'default_storage_engine');
   if (engine) rows.push(['Default engine', engine]);
   if (bufferPool) rows.push(['Buffer pool', formatBytes(Number(bufferPool))]);
+  // ClickHouse and Elasticsearch report their own metrics: shown as they come.
+  if (genericStatus) {
+    for (const { name, value } of [...o.status, ...o.variables]) {
+      rows.push([humanize(name), value]);
+    }
+  }
 
   const hidden = o.unavailable.filter((s) => s === 'status' || s === 'variables' || s === 'server');
   return (
@@ -323,25 +397,48 @@ function ServerCard({
 function StorageCard({
   metrics,
   server,
+  engine,
 }: {
   metrics: SchemaMetrics;
   server: DatabaseOverview | null;
+  engine: DatabaseEngine;
 }) {
   const sizes = server?.sizes ?? {
     dataBytes: metrics.dataBytes,
     indexBytes: metrics.indexBytes,
     freeBytes: 0,
   };
+  const def = getEngine(engine);
   const parts = [
-    { label: 'Data', bytes: sizes.dataBytes, className: 'bg-accent' },
+    {
+      label: engine === 'clickhouse' ? 'On disk' : 'Data',
+      bytes: sizes.dataBytes,
+      className: 'bg-accent',
+    },
     { label: 'Indexes', bytes: sizes.indexBytes, className: 'bg-success' },
-    { label: 'Allocated, unused', bytes: sizes.freeBytes, className: 'bg-border-strong' },
+    {
+      // ClickHouse reports what compression saves where others report unused space.
+      label: engine === 'clickhouse' ? 'Saved by compression' : 'Allocated, unused',
+      bytes: sizes.freeBytes,
+      className: 'bg-border-strong',
+    },
   ].filter((p) => p.bytes > 0);
   const total = parts.reduce((sum, p) => sum + p.bytes, 0);
   return (
-    <Card title="Storage" note="InnoDB statistics">
+    <Card
+      title="Storage"
+      note={
+        engine === 'mysql'
+          ? 'InnoDB statistics'
+          : engine === 'clickhouse'
+            ? 'Active parts, compressed'
+            : engine === 'elasticsearch'
+              ? 'Store size of the cluster'
+              : 'Table and index sizes'
+      }
+    >
       {total === 0 ? (
-        <Empty>MySQL reports no storage for this database.</Empty>
+        <Empty>The server reports no storage here.</Empty>
       ) : (
         <>
           <div
@@ -374,7 +471,8 @@ function StorageCard({
         </>
       )}
       <p className="text-2xs text-fg-subtle">
-        ≈ {formatCount(metrics.rowEstimate)} rows across {formatCount(metrics.tables)} tables
+        ≈ {formatCount(metrics.rowEstimate)} {def.rowNounPlural} across{' '}
+        {formatCount(metrics.tables)} {def.tableNounPlural}
         (estimates).
       </p>
     </Card>
@@ -490,7 +588,9 @@ function RecentRuns({ connectionId, database }: { connectionId: string; database
       ) : runs.status === 'error' ? (
         <p className="text-xs text-danger">Could not load the history. {runs.message}</p>
       ) : runs.data.length === 0 ? (
-        <Empty>No queries have been run on this database from the Query Builder yet.</Empty>
+        <Empty>
+          No queries have been run here from the <WorkspaceName id="query" /> yet.
+        </Empty>
       ) : (
         <ul className="-mx-1.5 flex flex-col">
           {runs.data.map((entry) => {
@@ -532,21 +632,33 @@ function RecentRuns({ connectionId, database }: { connectionId: string; database
   );
 }
 
+const ROW_NOTE = {
+  mysql: 'Row counts are InnoDB estimates',
+  postgres: 'Row counts are planner estimates (updated by ANALYZE)',
+  cassandra: 'Cassandra keeps no row counts',
+  clickhouse: 'Row counts from table metadata',
+  elasticsearch: 'Document counts include replicas’ primaries only',
+} as const;
+
 function TablesTable({ schema }: { schema: DatabaseSchema }) {
+  const engine = useActiveEngine() ?? 'mysql';
+  const objectsTitle = engine === 'elasticsearch' ? 'Indices and aliases' : 'Tables and views';
+  const def = getEngine(engine);
+  const relational = def.workspaces.includes('relationships');
   return (
     <section
-      aria-label="Tables and views"
+      aria-label={objectsTitle}
       className="overflow-hidden rounded-lg border border-border bg-surface shadow-raised"
     >
       <header className="flex h-9 items-center justify-between border-b border-border px-3.5">
         <h2 className="flex items-center gap-1.5 text-xs font-semibold">
-          <Server className="size-3.5 text-fg-subtle" /> Tables and views
+          <Server className="size-3.5 text-fg-subtle" /> {objectsTitle}
         </h2>
-        <span className="text-2xs text-fg-subtle">Row counts are InnoDB estimates</span>
+        <span className="text-2xs text-fg-subtle">{ROW_NOTE[engine]}</span>
       </header>
       {schema.tables.length === 0 ? (
         <p className="px-4 py-8 text-center text-xs text-fg-muted">
-          This database has no tables or views.
+          This {getEngine(engine).databaseNoun} has no {objectsTitle.toLowerCase()}.
         </p>
       ) : (
         <div className="overflow-x-auto">
@@ -557,16 +669,18 @@ function TablesTable({ schema }: { schema: DatabaseSchema }) {
                   Name
                 </th>
                 <th scope="col" className="px-3 py-2 font-medium">
-                  Primary key
+                  {engine === 'elasticsearch' ? 'Document key' : 'Primary key'}
                 </th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">
-                  Columns
+                  {capitalize(def.columnNounPlural)}
                 </th>
+                {relational && (
+                  <th scope="col" className="px-3 py-2 text-right font-medium">
+                    Foreign keys
+                  </th>
+                )}
                 <th scope="col" className="px-3 py-2 text-right font-medium">
-                  Foreign keys
-                </th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">
-                  Rows
+                  {capitalize(def.rowNounPlural)}
                 </th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">
                   Size
@@ -578,7 +692,12 @@ function TablesTable({ schema }: { schema: DatabaseSchema }) {
             </thead>
             <tbody className="divide-y divide-border">
               {schema.tables.map((table) => (
-                <TableRow key={table.name} table={table} />
+                <TableRow
+                  key={table.name}
+                  table={table}
+                  relational={relational}
+                  viewLabel={engine === 'elasticsearch' ? 'Alias' : 'View'}
+                />
               ))}
             </tbody>
           </table>
@@ -588,7 +707,15 @@ function TablesTable({ schema }: { schema: DatabaseSchema }) {
   );
 }
 
-function TableRow({ table }: { table: TableInfo }) {
+function TableRow({
+  table,
+  relational,
+  viewLabel,
+}: {
+  table: TableInfo;
+  relational: boolean;
+  viewLabel: string;
+}) {
   const isView = table.type === 'view';
   const Icon = isView ? Eye : Table2;
   const size = tableBytes(table);
@@ -598,7 +725,7 @@ function TableRow({ table }: { table: TableInfo }) {
         <span className="flex items-center gap-2">
           <Icon className="size-3.5 shrink-0 text-fg-subtle" />
           <span className="font-mono text-fg">{table.name}</span>
-          {isView && <Badge>View</Badge>}
+          {isView && <Badge>{viewLabel}</Badge>}
         </span>
       </th>
       <td className="px-3 py-2">
@@ -614,16 +741,18 @@ function TableRow({ table }: { table: TableInfo }) {
       <td className="px-3 py-2 text-right font-mono text-fg-muted tabular-nums">
         {table.columns.length}
       </td>
-      <td className="px-3 py-2 text-right font-mono tabular-nums">
-        {table.foreignKeys.length > 0 ? (
-          <span className="inline-flex items-center gap-1 text-accent">
-            <Link2 className="size-3" />
-            {table.foreignKeys.length}
-          </span>
-        ) : (
-          <span className="text-fg-subtle">—</span>
-        )}
-      </td>
+      {relational && (
+        <td className="px-3 py-2 text-right font-mono tabular-nums">
+          {table.foreignKeys.length > 0 ? (
+            <span className="inline-flex items-center gap-1 text-accent">
+              <Link2 className="size-3" />
+              {table.foreignKeys.length}
+            </span>
+          ) : (
+            <span className="text-fg-subtle">—</span>
+          )}
+        </td>
+      )}
       <td className="px-3 py-2 text-right font-mono text-fg-muted tabular-nums">
         {table.rowEstimate === null ? (
           <span className="text-fg-subtle">—</span>
@@ -639,4 +768,17 @@ function TableRow({ table }: { table: TableInfo }) {
       </td>
     </tr>
   );
+}
+
+/** `number_of_data_nodes` → "Number of data nodes"; `MemoryTracking` → "Memory tracking". */
+function humanize(name: string): string {
+  const spaced = name
+    .replace(/_/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }

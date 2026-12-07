@@ -1,3 +1,4 @@
+import { getEngine } from '@jarvis/shared';
 import { ListFilter, RefreshCw, Search, X } from 'lucide-react';
 import { useId } from 'react';
 import { Button } from '@/components/ui/button';
@@ -10,15 +11,17 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip } from '@/components/ui/tooltip';
+import { useActiveEngine } from '@/hooks/use-module-nav';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useExplorerStore, type TreeId } from './explorer-store';
-import { KIND_LABELS, OBJECT_KINDS } from './tree-model';
+import { kindLabelsFor, OBJECT_KINDS, ROUTINE_KINDS } from './tree-model';
 
 /** Search box, object-type filter and schema refresh for one schema tree. */
 export function ExplorerToolbar({ tree, className }: { tree: TreeId; className?: string }) {
   const inputId = useId();
   const filter = useExplorerStore((s) => s.filters[tree]);
+  const engine = getEngine(useActiveEngine());
   const setFilter = useExplorerStore((s) => s.setFilter);
   const refreshSchema = useConnectionStore((s) => s.refreshSchema);
   const refreshing = useConnectionStore((s) => s.schemaStatus === 'loading');
@@ -72,7 +75,9 @@ export function ExplorerToolbar({ tree, className }: { tree: TreeId; className?:
         </Tooltip>
         <DropdownMenuContent align="end" className="w-56">
           <DropdownMenuLabel>Show</DropdownMenuLabel>
-          {OBJECT_KINDS.map((kind) => (
+          {OBJECT_KINDS.filter(
+            (kind) => engine.routines || !ROUTINE_KINDS.has(kind) || engine.id === 'cassandra',
+          ).map((kind) => (
             <DropdownMenuCheckboxItem
               key={kind}
               checked={filter.kinds.includes(kind)}
@@ -85,7 +90,7 @@ export function ExplorerToolbar({ tree, className }: { tree: TreeId; className?:
                 })
               }
             >
-              {KIND_LABELS[kind].many}
+              {kindLabelsFor(engine)[kind].many}
             </DropdownMenuCheckboxItem>
           ))}
           <DropdownMenuSeparator />

@@ -8,13 +8,14 @@ import '@xterm/xterm/css/xterm.css';
 import { terminalSocketUrl } from '@/api/terminal';
 import { notify } from '@/lib/notify';
 import { isMac } from '@/lib/utils';
-import { selectTarget, useEdithStore } from '../../edith/edith-store';
+import { selectFridayTarget, useEdithStore } from '../../edith/edith-store';
 import { useFridayStore } from '../friday-store';
 import { bannerText } from './banner';
 import { editingKeySequence } from './terminal-keys';
 import { createResolver, findFileLinks, shellQuote } from './terminal-links';
 import { PATH_DRAG_TYPE, registerController } from './terminal-io';
 import { setSessionGoneHandler, useTerminalStore } from './terminal-store';
+import { names } from '@/lib/names';
 
 /** Asks the panel to confirm a multi-line paste; resolves with the user's answer. */
 export type PasteGuard = (text: string) => Promise<boolean>;
@@ -176,7 +177,9 @@ function handleFrame(live: Live, message: TerminalServerMessage) {
       if (message.ms >= store.notifyAfterSeconds * 1000 && !watching) {
         const name = store.names[live.id];
         notify('success', `${message.process} finished in ${formatDuration(message.ms)}`, {
-          description: name ? `In the terminal “${name}”` : 'In the F.R.I.D.A.Y. terminal',
+          description: name
+            ? `In the terminal “${name}”`
+            : `In the ${names().module('friday')} terminal`,
         });
       }
       return;
@@ -190,7 +193,7 @@ function handleFrame(live: Live, message: TerminalServerMessage) {
 
 function greetingFor(cols: number): string {
   const edith = useEdithStore.getState();
-  const repo = edith.repos.find((r) => r.id === selectTarget(edith)?.repoId);
+  const repo = edith.repos.find((r) => r.id === selectFridayTarget(edith)?.repoId);
   const shell = (useTerminalStore.getState().info?.shell ?? '').split('/').pop() || 'shell';
   return bannerText({
     repo: repo?.name ?? 'repository',

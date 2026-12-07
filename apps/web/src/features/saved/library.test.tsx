@@ -112,6 +112,7 @@ beforeEach(() => {
         ssl: { enabled: false, rejectUnauthorized: true },
         connectTimeoutMs: 10000,
         readOnly: false,
+        engine: 'mysql',
         hasPassword: true,
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z',
@@ -126,8 +127,8 @@ beforeEach(() => {
 
 describe('query history', () => {
   it('records a visual run with its builder state and lists it in Recent activity', async () => {
-    const user = renderAt('/query');
-    await screen.findByRole('heading', { level: 1, name: 'Query Builder' });
+    const user = renderAt('/query?mode=visual');
+    await screen.findByRole('heading', { level: 1, name: 'Workshop' });
     await chooseOption(user, within(steps()).getByLabelText('Add table'), 'customers');
     await waitFor(() =>
       expect(screen.getByLabelText('SQL statement')).toHaveTextContent('FROM customers'),
@@ -154,7 +155,7 @@ describe('query history', () => {
   });
 
   it('records typed SQL runs', async () => {
-    const user = renderAt('/query');
+    const user = renderAt('/query?mode=visual');
     await user.click(await screen.findByRole('radio', { name: 'SQL' }));
     await user.type(screen.getByRole('textbox', { name: 'SQL statement' }), 'SELECT 42 AS n');
     await user.keyboard('{Control>}{Enter}{/Control}');
@@ -227,8 +228,8 @@ describe('query history', () => {
 
 describe('saved queries', () => {
   it('saves a visual query into a new folder and reopens it visually', async () => {
-    const user = renderAt('/query');
-    await screen.findByRole('heading', { level: 1, name: 'Query Builder' });
+    const user = renderAt('/query?mode=visual');
+    await screen.findByRole('heading', { level: 1, name: 'Workshop' });
     await chooseOption(user, within(steps()).getByLabelText('Add table'), 'orders');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 

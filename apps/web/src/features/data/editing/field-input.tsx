@@ -1,8 +1,9 @@
-import type { ColumnInfo } from '@jarvis/shared';
+import { getEngine, type ColumnInfo } from '@jarvis/shared';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { useActiveEngine } from '@/hooks/use-module-nav';
 import { cn } from '@/lib/utils';
 import type { Draft, DraftMode, FieldSpec } from './values';
 
@@ -74,6 +75,7 @@ export function FieldInput({
   /** For values the grid only previews: what "keep" means, e.g. "2 KB, unchanged". */
   keepLabel?: string;
 }) {
+  const engineLabel = getEngine(useActiveEngine()).label;
   const setMode = (mode: DraftMode) => onChange({ ...draft, mode });
   const toggle = (mode: 'null' | 'default') => setMode(draft.mode === mode ? 'value' : mode);
   const typing = draft.mode === 'value';
@@ -226,7 +228,7 @@ export function FieldInput({
             label="DEFAULT"
             title={
               column.autoIncrement
-                ? 'Let MySQL assign the next auto-increment value'
+                ? `Let ${engineLabel} assign the next auto-increment value`
                 : `Use the column default${column.defaultValue !== null ? `: ${column.defaultValue}` : ''}`
             }
             onToggle={() => toggle('default')}

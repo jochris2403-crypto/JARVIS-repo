@@ -64,6 +64,29 @@ export function parseMembers(columnType: string): string[] {
   return [...body.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1]!.replaceAll("''", "'"));
 }
 
+/*
+ * PostgreSQL columns are told apart by spellings only its introspection produces
+ * (format_type names such as `timestamp with time zone`, `GENERATED ALWAYS AS (…) STORED`
+ * in extra, a length on bit(n)), so MySQL's columns are read exactly as before.
+ */
+const PG_ZONE_SPELLING = /\bwith(?:out)? time zone\b/i;
+/** PostgreSQL timestamp/time types, whose precision defaults to 6 and which take a zone. */
+const isPgTemporal = (column: ColumnInfo) =>
+  PG_ZONE_SPELLING.test(column.columnType) ||
+  ['timestamptz', 'timetz'].includes(column.dataType.toLowerCase());
+/** timestamptz / timetz: values carry a UTC offset, e.g. `+05:30`. */
+const isZoned = (column: ColumnInfo) =>
+  /\bwith time zone\b/i.test(column.columnType) ||
+  ['timestamptz', 'timetz'].includes(column.dataType.toLowerCase());
+const isPgGenerated = (column: ColumnInfo) => /GENERATED ALWAYS AS \(/.test(column.extra);
+const isAlwaysIdentity = (column: ColumnInfo) => /GENERATED ALWAYS AS IDENTITY/.test(column.extra);
+/** PostgreSQL arrays: typed as an array literal, e.g. `{a,"b c"}`. */
+const isArray = (column: ColumnInfo) => column.dataType.endsWith('[]');
+/** PostgreSQL bit(n) has a length; MySQL's BIT(n) has none (it is a number). */
+const isPgBit = (column: ColumnInfo) =>
+  column.dataType.toLowerCase() === 'bit' && column.charMaxLength !== null;
+const UUID = /^\{?[0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12}\}?$/i;
+
 const isUnsigned = (column: ColumnInfo) => /\bunsigned\b/i.test(column.columnType);
 const bitWidth = (column: ColumnInfo) => Number(/^bit\((\d+)\)/i.exec(column.columnType)?.[1] ?? 1);
 
@@ -75,7 +98,34 @@ export function fieldSpec(column: ColumnInfo): FieldSpec {
     placeholder,
   });
   if (column.generated) {
-    return { ...spec('readonly'), readonlyReason: 'Generated column: MySQL computes it.' };
+    return {
+      ...spec('readonly'),
+      readonlyReason: isPgGenerated(column)
+        ? 'Generated column: PostgreSQL computes it.'
+        : 'Generated column: MySQL computes it.',
+    };
+  }
+  if (isAlwaysIdentity(column)) {
+    return {
+      ...spec('readonly'),
+      readonlyReason: 'Identity column (GENERATED ALWAYS): PostgreSQL assigns it.',
+    };
+  }
+  if (isArray(column)) return spec('text', '{a,b,c}');
+  if (isPgBit(column)) return spec('text', 'bits, e.g. 0101');
+  switch (type) {
+    case 'boolean':
+      return spec('boolean');
+    case 'uuid':
+      return spec('text', '00000000-0000-0000-0000-000000000000');
+    case 'interval':
+      return spec('text', 'e.g. 1 day 02:00:00');
+    case 'money':
+      return spec('text', 'e.g. 12.50');
+    case 'timestamptz':
+      return spec('datetime', 'YYYY-MM-DD hh:mm:ss+00');
+    case 'timetz':
+      return spec('time', 'hh:mm:ss+00');
   }
   switch (columnCategory(column)) {
     case 'spatial':
@@ -177,8 +227,14 @@ function validDate(y: string, m: string, d: string): boolean {
   return day <= days;
 }
 
-/** Fractional-second digits a temporal column keeps, e.g. 3 for DATETIME(3). */
-const fsp = (column: ColumnInfo) => Number(/\((\d)\)/.exec(column.columnType)?.[1] ?? 0);
+/**
+ * Fractional-second digits a temporal column keeps, e.g. 3 for DATETIME(3). PostgreSQL
+ * keeps 6 unless the type says otherwise.
+ */
+const fsp = (column: ColumnInfo) =>
+  Number(/\((\d)\)/.exec(column.columnType)?.[1] ?? (isPgTemporal(column) ? 6 : 0));
+/** A trailing UTC offset of a timestamptz / timetz value. */
+const ZONE = /\s*(?:Z|[+-]\d{2}(?::?\d{2}){0,2})$/i;
 
 /** Checks typed text against the column and turns it into the value to write. */
 export function checkDraft(column: ColumnInfo, draft: Draft): Checked {
@@ -190,12 +246,22 @@ export function checkDraft(column: ColumnInfo, draft: Draft): Checked {
   const spec = fieldSpec(column);
   const raw = draft.text;
   const text = raw.trim();
+  // PostgreSQL's boolean is true/false; MySQL's TINYINT(1) below is a number.
+  if (spec.kind === 'boolean' && column.dataType.toLowerCase() === 'boolean') {
+    if (text !== '1' && text !== '0') return { error: 'Choose true or false.' };
+    return { value: text === '1' };
+  }
   switch (spec.kind) {
     case 'readonly':
       return { error: spec.readonlyReason ?? 'Read-only.' };
     case 'text':
     case 'longtext': {
-      const max = column.charMaxLength;
+      if (column.dataType.toLowerCase() === 'uuid' && !UUID.test(text)) {
+        return { error: 'Enter a UUID, e.g. 123e4567-e89b-12d3-a456-426614174000.' };
+      }
+      if (isPgBit(column) && !/^[01]*$/.test(text)) return { error: 'Use only 0 and 1.' };
+      // An array's declared length is its elements', not the literal's.
+      const max = isArray(column) ? null : column.charMaxLength;
       const length = [...raw].length;
       if (max !== null && length > max) {
         return {
@@ -221,6 +287,8 @@ export function checkDraft(column: ColumnInfo, draft: Draft): Checked {
         return { error: 'Enter a number, e.g. 12.50.' };
       // From the metadata, else from the declared type, e.g. decimal(10,2).
       const declared = /\((\d+)(?:,\s*(\d+))?\)/.exec(column.columnType);
+      // PostgreSQL's numeric without (p, s) takes any number of digits.
+      if (!declared && column.numericPrecision === null) return { value: text };
       const precision = column.numericPrecision ?? Number(declared?.[1] ?? 10);
       const scale = column.numericScale ?? Number(declared?.[2] ?? 0);
       const whole = match[2]!.replace(/^0+(?=\d)/, '');
@@ -238,6 +306,12 @@ export function checkDraft(column: ColumnInfo, draft: Draft): Checked {
     }
     case 'float': {
       if (
+        ['real', 'double precision'].includes(column.dataType.toLowerCase()) &&
+        /^[-+]?(?:infinity|nan)$/i.test(text)
+      ) {
+        return { value: text };
+      }
+      if (
         !text ||
         !Number.isFinite(Number(text)) ||
         !/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(text)
@@ -253,7 +327,9 @@ export function checkDraft(column: ColumnInfo, draft: Draft): Checked {
       return { value: text };
     }
     case 'datetime': {
-      const m = DATETIME.exec(text);
+      if (isPgTemporal(column) && /^[-+]?infinity$/i.test(text)) return { value: text };
+      const zone = isZoned(column) ? (ZONE.exec(text)?.[0] ?? '') : '';
+      const m = DATETIME.exec(text.slice(0, text.length - zone.length));
       if (!m || !validDate(m[1]!, m[2]!, m[3]!)) {
         return { error: 'Use YYYY-MM-DD hh:mm:ss, e.g. 2026-01-31 09:30:00.' };
       }
@@ -269,6 +345,7 @@ export function checkDraft(column: ColumnInfo, draft: Draft): Checked {
       }
       if (
         column.dataType.toLowerCase() === 'timestamp' &&
+        !isPgTemporal(column) &&
         (Number(m[1]) < 1970 || Number(m[1]) > 2038)
       ) {
         return { error: 'TIMESTAMP values are between 1970 and 2038.' };
@@ -276,10 +353,13 @@ export function checkDraft(column: ColumnInfo, draft: Draft): Checked {
       return { value: text.replace('T', ' ') };
     }
     case 'time': {
-      const m = TIME.exec(text);
+      const zone = isZoned(column) ? (ZONE.exec(text)?.[0] ?? '') : '';
+      const m = TIME.exec(text.slice(0, text.length - zone.length));
       if (!m || Number(m[3]) > 59 || Number(m[4] ?? 0) > 59)
         return { error: 'Use hh:mm:ss, e.g. 09:30:00.' };
-      if (Number(m[2]) > 838) return { error: 'TIME is between -838:59:59 and 838:59:59.' };
+      if (isPgTemporal(column)) {
+        if (m[1] || Number(m[2]) > 24) return { error: 'TIME is between 00:00:00 and 24:00:00.' };
+      } else if (Number(m[2]) > 838) return { error: 'TIME is between -838:59:59 and 838:59:59.' };
       if ((m[5]?.length ?? 0) > fsp(column)) {
         return {
           error: fsp(column)

@@ -1,4 +1,6 @@
-import type { QueryModeName } from '@jarvis/shared';
+import { getEngine, type DatabaseEngine, type QueryModeName } from '@jarvis/shared';
+
+const capitalize = (word: string) => word[0]!.toUpperCase() + word.slice(1);
 import { notify } from '@/lib/notify';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useQueryStore } from '@/stores/query-store';
@@ -8,6 +10,8 @@ import { restoreBuilderState } from './builder-blob';
 /** A query from history or the saved list, as much as is needed to open it again. */
 export interface QueryTarget {
   connectionId: string;
+  /** The engine it was written for (absent on entries stored before engines were tracked). */
+  engine?: DatabaseEngine;
   database: string;
   mode: QueryModeName;
   sql: string;
@@ -40,12 +44,23 @@ function waitForSchema(connectionId: string, database: string): Promise<boolean>
 }
 
 /** Makes `connectionId`/`database` the active session, connecting if needed. */
-async function activate(connectionId: string, database: string): Promise<boolean> {
+async function activate(
+  connectionId: string,
+  database: string,
+  engine: DatabaseEngine | undefined,
+): Promise<boolean> {
   const store = useConnectionStore.getState();
   const profile = store.profiles.find((p) => p.id === connectionId);
   if (!profile) {
     notify('error', 'Cannot open this query', {
       description: 'The connection it was written for no longer exists.',
+    });
+    return false;
+  }
+  // The connection may have been pointed at another kind of server since.
+  if (engine && profile.engine !== engine) {
+    notify('error', 'Cannot open this query', {
+      description: `It was written for ${getEngine(engine).label}, but ${profile.name} is now a ${getEngine(profile.engine).label} connection.`,
     });
     return false;
   }
@@ -59,7 +74,7 @@ async function activate(connectionId: string, database: string): Promise<boolean
   if (current.activeDatabase !== database) {
     if (!current.databases.some((d) => d.name === database)) {
       notify('error', 'Cannot open this query', {
-        description: `Database "${database}" was not found on ${profile.name}.`,
+        description: `${capitalize(getEngine(profile.engine).databaseNoun)} "${database}" was not found on ${profile.name}.`,
       });
       return false;
     }
@@ -69,13 +84,13 @@ async function activate(connectionId: string, database: string): Promise<boolean
 }
 
 /**
- * Opens a query in the Query Builder: switches to its connection and database, then
+ * Opens a query in the Workshop: switches to its connection and database, then
  * restores the visual builder state, or puts the SQL in the editor. A visual query
  * whose stored state no longer fits the builder opens as SQL text instead.
- * Navigation to the Query Builder is left to the caller.
+ * Navigation to the Workshop is left to the caller.
  */
 export async function openQuery(target: QueryTarget): Promise<OpenOutcome> {
-  if (!(await activate(target.connectionId, target.database))) return 'failed';
+  if (!(await activate(target.connectionId, target.database, target.engine))) return 'failed';
   if (target.mode === 'visual') {
     const restored = restoreBuilderState(target.builder);
     if (restored) {

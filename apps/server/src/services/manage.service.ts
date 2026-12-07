@@ -12,7 +12,13 @@ import {
   type ManageOperation,
   type ManagePreview,
   type ManageRisk,
+  type anyManageOperationSchema,
   type manageOperationSchema,
+  getEngine,
+  isCqlManageOperation,
+  isPgManageOperation,
+  type ParsedCqlManageOperation,
+  type ParsedPgManageOperation,
 } from '@jarvis/shared';
 import type { z } from 'zod';
 import type { ConnectionManager } from '../db/connection-manager.js';
@@ -20,10 +26,14 @@ import { toQueryError } from '../db/mysql-errors.js';
 import { AppError } from '../errors/app-error.js';
 import type { QueryExecutor } from '../query/executor.js';
 import { quoteIdentifier } from '../query/identifiers.js';
+import { CassandraManageService } from './cassandra-manage.service.js';
 import type { ConnectionService } from './connection.service.js';
+import { PgManageService } from './pg-manage.service.js';
 
 /** The operation after zod defaults are applied (what the controller hands over). */
 export type ParsedManageOperation = z.output<typeof manageOperationSchema>;
+/** Any engine's operation, as the manage endpoints accept it. */
+export type ParsedAnyManageOperation = z.output<typeof anyManageOperationSchema>;
 type Op<A extends ManageOperation['action']> = Extract<ParsedManageOperation, { action: A }>;
 
 const SYSTEM_SCHEMAS = new Set(['information_schema', 'mysql', 'performance_schema', 'sys']);
@@ -143,11 +153,19 @@ function conflict(message: string): AppError {
  * The same plan backs the preview and the apply, so what is shown is what runs.
  */
 export class ManageService {
+  /** Keyspaces and CQL objects: Cassandra connections are planned and run there. */
+  readonly cassandra: CassandraManageService;
+  /** Schemas, tables and other objects: PostgreSQL connections are planned and run there. */
+  readonly postgres: PgManageService;
+
   constructor(
     private readonly connections: ConnectionService,
     private readonly manager: ConnectionManager,
     private readonly executor: QueryExecutor,
-  ) {}
+  ) {
+    this.cassandra = new CassandraManageService(connections, manager);
+    this.postgres = new PgManageService(connections, manager);
+  }
 
   /** Databases with the statistics information_schema makes visible to this account. */
   async databases(connectionId: string): Promise<ManagedDatabase[]> {
@@ -238,7 +256,19 @@ export class ManageService {
   }
 
   /** The statements a change would run, its risk and its consequences. Runs nothing. */
-  async preview(connectionId: string, operation: ParsedManageOperation): Promise<ManagePreview> {
+  async preview(connectionId: string, request: ParsedAnyManageOperation): Promise<ManagePreview> {
+    const operation = this.forEngine(connectionId, request);
+    if (operation.engine === 'cassandra')
+      return this.cassandra.preview(connectionId, operation.operation);
+    if (operation.engine === 'postgres')
+      return this.postgres.preview(connectionId, operation.operation);
+    return this.previewMysql(connectionId, operation.operation);
+  }
+
+  private async previewMysql(
+    connectionId: string,
+    operation: ParsedManageOperation,
+  ): Promise<ManagePreview> {
     this.assertWritable(connectionId);
     const { context: _context, name: _name, ...preview } = await this.plan(connectionId, operation);
     return preview;
@@ -246,6 +276,73 @@ export class ManageService {
 
   /** Runs a change the user has confirmed. The SQL is planned again from the request. */
   async apply(
+    connectionId: string,
+    request: ParsedAnyManageOperation,
+    confirmation: { confirm: boolean; confirmText?: string; expectedStatements?: string[] },
+  ): Promise<ManageApplyResult> {
+    const operation = this.forEngine(connectionId, request);
+    if (operation.engine === 'cassandra')
+      return this.cassandra.apply(connectionId, operation.operation, confirmation);
+    if (operation.engine === 'postgres')
+      return this.postgres.apply(connectionId, operation.operation, confirmation);
+    return this.applyMysql(connectionId, operation.operation, confirmation);
+  }
+
+  /**
+   * Each action belongs to one engine: Cassandra actions run on Cassandra
+   * connections only, PostgreSQL actions on PostgreSQL ones, and MySQL's on
+   * neither. Checked before anything else.
+   */
+  private forEngine(
+    connectionId: string,
+    operation: ParsedAnyManageOperation,
+  ):
+    | { engine: 'cassandra'; operation: ParsedCqlManageOperation }
+    | { engine: 'postgres'; operation: ParsedPgManageOperation }
+    | { engine: 'mysql'; operation: ParsedManageOperation } {
+    let engine;
+    try {
+      engine = this.connections.engine(connectionId);
+    } catch (error) {
+      // Not connected: MySQL actions keep their own order of checks (read-only first).
+      if (!isCqlManageOperation(operation) && !isPgManageOperation(operation))
+        return { engine: 'mysql', operation: operation as ParsedManageOperation };
+      throw error;
+    }
+    if (isPgManageOperation(operation)) {
+      if (engine !== 'postgres') {
+        throw new AppError(
+          'BAD_REQUEST',
+          `${operation.action} is a PostgreSQL operation; this is a ${getEngine(engine).label} connection.`,
+        );
+      }
+      return { engine: 'postgres', operation: operation as ParsedPgManageOperation };
+    }
+    if (engine === 'postgres') {
+      throw new AppError(
+        'BAD_REQUEST',
+        `${operation.action} is a ${isCqlManageOperation(operation) ? 'Cassandra' : 'MySQL'} operation; this is a PostgreSQL connection. Use the schema and pg… actions instead.`,
+      );
+    }
+    if (isCqlManageOperation(operation)) {
+      if (engine !== 'cassandra') {
+        throw new AppError(
+          'BAD_REQUEST',
+          `${operation.action} is a Cassandra operation; this is a ${getEngine(engine).label} connection.`,
+        );
+      }
+      return { engine: 'cassandra', operation: operation as ParsedCqlManageOperation };
+    }
+    if (engine === 'cassandra') {
+      throw new AppError(
+        'BAD_REQUEST',
+        `${operation.action} is a MySQL operation; this is a Cassandra connection. Use the keyspace and CQL table actions instead.`,
+      );
+    }
+    return { engine: 'mysql', operation: operation as ParsedManageOperation };
+  }
+
+  private async applyMysql(
     connectionId: string,
     operation: ParsedManageOperation,
     confirmation: { confirm: boolean; confirmText?: string },

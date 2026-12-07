@@ -13,6 +13,6 @@ describe('workspaces', () => {
   });
 
   it('looks up a workspace definition', () => {
-    expect(getWorkspace('relationships').label).toBe('Relationship Designer');
+    expect(getWorkspace('relationships').label).toBe('Holomap');
   });
 });

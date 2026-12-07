@@ -9,7 +9,7 @@ export interface ObjectRef {
   name: string;
 }
 
-/** Per-object detail sections; also the tabs of the Schema Explorer's details panel. */
+/** Per-object detail sections; also tabs of the Schematics details panel. */
 export type SectionId =
   'columns' | 'indexes' | 'constraints' | 'relationships' | 'triggers' | 'parameters';
 
@@ -55,17 +55,40 @@ export interface TreeFilter {
   kinds: ReadonlySet<ObjectKind>;
   /** Also match column names (tables and views whose columns match are shown). */
   searchColumns: boolean;
+  /** The engine's own names for the groups ("Indices", "Aliases" on Elasticsearch). */
+  labels?: KindLabels;
+  /** Leave out empty groups of kinds the engine does not have (routines, triggers). */
+  hideEmpty?: ReadonlySet<ObjectKind>;
 }
+
+export type KindLabels = Record<ObjectKind, { one: string; many: string }>;
 
 export const ALL_KINDS: ReadonlySet<ObjectKind> = new Set(OBJECT_KINDS);
 
-export const KIND_LABELS: Record<ObjectKind, { one: string; many: string }> = {
+export const KIND_LABELS: KindLabels = {
   table: { one: 'Table', many: 'Tables' },
   view: { one: 'View', many: 'Views' },
   procedure: { one: 'Stored procedure', many: 'Stored procedures' },
   function: { one: 'Function', many: 'Functions' },
   trigger: { one: 'Trigger', many: 'Triggers' },
 };
+
+/** The group names for an engine: its own table noun, and aliases on Elasticsearch. */
+export function kindLabelsFor(engine: {
+  id: string;
+  tableNoun: string;
+  tableNounPlural: string;
+}): KindLabels {
+  const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+  return {
+    ...KIND_LABELS,
+    table: { one: cap(engine.tableNoun), many: cap(engine.tableNounPlural) },
+    ...(engine.id === 'elasticsearch' ? { view: { one: 'Alias', many: 'Aliases' } } : {}),
+  };
+}
+
+/** Kinds an engine without routines or triggers hides when it has none. */
+export const ROUTINE_KINDS: ReadonlySet<ObjectKind> = new Set(['procedure', 'function', 'trigger']);
 
 // ── Helpers shared with the details panel ────────────────────────────────────
 
@@ -407,6 +430,7 @@ export function buildTree(schema: DatabaseSchema, filter: TreeFilter): ExplorerT
     if (!filter.kinds.has(kind)) return null;
     const children = items.filter((n): n is TreeNode => n !== null);
     if (searching && children.length === 0) return null;
+    if (children.length === 0 && filter.hideEmpty?.has(kind)) return null;
     objectCount += children.length;
     const id = `g:${kind}`;
     if (searching) {
@@ -423,7 +447,7 @@ export function buildTree(schema: DatabaseSchema, filter: TreeFilter): ExplorerT
       id,
       kind: 'group',
       groupKind: kind,
-      label: KIND_LABELS[kind].many,
+      label: (filter.labels ?? KIND_LABELS)[kind].many,
       detail: String(children.length),
       children,
     };

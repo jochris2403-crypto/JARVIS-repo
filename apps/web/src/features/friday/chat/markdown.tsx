@@ -5,11 +5,12 @@ import type { ReactNode } from 'react';
  * code, inline code, bold, italics and links. It builds React elements (no HTML
  * strings), so a reply cannot inject markup.
  */
-export function Markdown({ text }: { text: string }) {
-  return <div className="flex flex-col gap-2">{blocks(text)}</div>;
+export function Markdown({ text, headings = false }: { text: string; headings?: boolean }) {
+  return <div className="flex flex-col gap-2">{blocks(text, headings)}</div>;
 }
 
-function blocks(text: string): ReactNode[] {
+/** `headings`: real h1–h4 elements (a document preview); chat keeps them as bold lines. */
+function blocks(text: string, headings: boolean): ReactNode[] {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const out: ReactNode[] = [];
   let i = 0;
@@ -35,10 +36,11 @@ function blocks(text: string): ReactNode[] {
     }
     const heading = /^(#{1,4})\s+(.*)$/.exec(line);
     if (heading) {
+      const Tag = headings ? (`h${heading[1]!.length}` as 'h1' | 'h2' | 'h3' | 'h4') : 'p';
       out.push(
-        <p key={out.length} className="font-semibold text-fg">
+        <Tag key={out.length} className="font-semibold text-fg">
           {inline(heading[2]!)}
-        </p>,
+        </Tag>,
       );
       i++;
       continue;

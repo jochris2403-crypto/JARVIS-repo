@@ -7,14 +7,124 @@ const node = (page: Page, table: string) => page.locator(`[data-table="${table}"
 const edges = (page: Page) => page.locator('[data-relationship]');
 const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
 
-async function openDesigner(page: Page) {
+async function openWorkspace(page: Page) {
   await connectToDemoDatabase(page, 'ERD');
   await page
     .getByRole('navigation', { name: 'Workspaces' })
-    .getByRole('link', { name: 'Relationship Designer' })
+    .getByRole('link', { name: 'Holomap' })
     .click();
+  await expect(page.getByRole('list', { name: 'Tables' })).toBeVisible();
+}
+
+/** The whole-database diagram. */
+async function openDesigner(page: Page) {
+  await openWorkspace(page);
+  await page.getByRole('button', { name: 'Whole database' }).click();
   await expect(node(page, 'ContactDetails')).toBeVisible();
 }
+
+const relations = (page: Page) => page.getByRole('complementary', { name: 'Relations' });
+const trail = (page: Page) => page.getByRole('list', { name: 'Visited tables' });
+
+test.describe('relationships by table', () => {
+  test('lists the tables with how many parents and children each has', async ({ page }) => {
+    await openWorkspace(page);
+    const list = page.getByRole('list', { name: 'Tables' });
+    await expect(list.getByRole('button')).toHaveCount(11);
+    await expect(list.getByRole('button', { name: /^Orders/ })).toContainText('1 parent');
+    await expect(list.getByRole('button', { name: /^Orders/ })).toContainText('1 child');
+    await expect(list.getByRole('button', { name: /^AuditLog/ })).toContainText('no relationships');
+
+    await page.getByLabel('Find a table').fill('order');
+    await expect(list.getByRole('button')).toHaveCount(2);
+    await list.getByRole('button', { name: /^OrderItems/ }).click();
+    await expect(page).toHaveURL(/\/relationships\?table=OrderItems$/);
+    await expect(page.getByRole('combobox', { name: 'Table' })).toContainText('OrderItems');
+  });
+
+  test('shows only the chosen table and its direct relations', async ({ page }) => {
+    await openWorkspace(page);
+    await page
+      .getByRole('list', { name: 'Tables' })
+      .getByRole('button', { name: /^Orders/ })
+      .click();
+
+    await expect(page.locator('[data-table]')).toHaveCount(3);
+    await expect(node(page, 'Orders')).toHaveAttribute('data-role', 'selected');
+    await expect(node(page, 'ContactDetails')).toHaveAttribute('data-role', 'parent');
+    await expect(node(page, 'OrderItems')).toHaveAttribute('data-role', 'child');
+    await expect(edges(page)).toHaveCount(2);
+
+    const parents = relations(page).getByRole('region', { name: 'Parents' });
+    await expect(parents).toContainText('Orders.contact_id → ContactDetails.contact_id');
+    await expect(parents).toContainText('on delete set null');
+    await expect(relations(page).getByRole('region', { name: 'Children' })).toContainText(
+      'OrderItems.order_id, region_code → Orders.order_id, region_code',
+    );
+  });
+
+  test('walks to a parent or child, keeping the chosen option', async ({ page }) => {
+    await openWorkspace(page);
+    await page
+      .getByRole('list', { name: 'Tables' })
+      .getByRole('button', { name: /^OrderItems/ })
+      .click();
+    await page.getByRole('radio', { name: 'All parents' }).click();
+    await expect(page.locator('[data-table]')).toHaveCount(3);
+    const all = relations(page).getByRole('region', { name: 'All parents' });
+    await expect(all).toContainText('Level 2');
+    await expect(all).toContainText('parent of Orders');
+
+    // Go to a parent from the panel: the option stays, the trail grows.
+    await all.getByRole('button', { name: 'Go to Orders' }).click();
+    await expect(page).toHaveURL(/table=Orders$/);
+    await expect(page.getByRole('radio', { name: 'All parents' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await expect(page.locator('[data-table]')).toHaveCount(2);
+    await expect(trail(page)).toContainText('OrderItems');
+    await expect(trail(page).locator('[aria-current="page"]')).toHaveText('Orders');
+
+    // Go to a child by clicking it in the diagram.
+    await page.getByRole('radio', { name: 'All children' }).click();
+    await expect(page.locator('[data-table]')).toHaveCount(2);
+    await node(page, 'OrderItems').click();
+    await expect(page).toHaveURL(/table=OrderItems$/);
+    await expect(node(page, 'OrderItems')).toHaveAttribute('data-role', 'selected');
+    await expect(relations(page)).toContainText('No table refers to OrderItems.');
+
+    // Back, the breadcrumb and the browser all step back along the trail.
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(page).toHaveURL(/table=Orders$/);
+    await relations(page).getByRole('button', { name: 'Go to OrderItems' }).click();
+    await page.getByRole('radio', { name: 'Everything connected' }).click();
+    await relations(page).getByRole('button', { name: 'Go to ContactDetails' }).click();
+    await expect(trail(page).getByRole('button')).toHaveText([
+      'All tables',
+      'OrderItems',
+      'Orders',
+      'OrderItems',
+    ]);
+    await trail(page).getByRole('button', { name: 'Orders' }).click();
+    await expect(page).toHaveURL(/table=Orders$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/table=ContactDetails$/);
+  });
+
+  test('opens a table from the schema explorer and switches to the whole diagram', async ({
+    page,
+  }) => {
+    await connectToDemoDatabase(page, 'ERD');
+    await page.goto('/relationships?table=ContactPhones');
+    await expect(relations(page).getByRole('heading', { name: 'ContactPhones' })).toBeVisible();
+    await page.getByRole('button', { name: 'Whole database' }).click();
+    await expect(page.locator('[data-table]')).toHaveCount(11);
+    await expect(node(page, 'ContactPhones')).toHaveAttribute('data-role', 'selected');
+    await page.getByRole('button', { name: 'By table' }).click();
+    await expect(page).toHaveURL(/table=ContactPhones$/);
+  });
+});
 
 test.describe('relationship designer', () => {
   test('draws every table and only the declared foreign keys', async ({ page }) => {
@@ -185,8 +295,9 @@ test.describe('relationship designer', () => {
     await page.reload();
     await page
       .getByRole('navigation', { name: 'Workspaces' })
-      .getByRole('link', { name: 'Relationship Designer' })
+      .getByRole('link', { name: 'Holomap' })
       .click();
+    await page.getByRole('button', { name: 'Whole database' }).click();
     await expect(node(page, 'AuditLog')).toBeVisible();
     expect(await saved()).toBe(true);
 
@@ -304,7 +415,7 @@ test.describe('relationship designer', () => {
     await expect(page.locator('[data-relationship][data-active="strong"]')).toHaveCount(2);
 
     await panel.getByRole('button', { name: 'Add 3 tables to query' }).click();
-    await expect(page.getByRole('heading', { level: 1, name: 'Query Builder' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Workshop' })).toBeVisible();
     const sql = page.getByLabel('SQL statement');
     // In click order, each table joining one already in the query on its (composite) foreign key.
     await expect(sql).toContainText('FROM `jarvis_demo`.`OrderItems`');

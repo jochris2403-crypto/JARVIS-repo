@@ -19,6 +19,8 @@ export async function connectToDemoDatabase(page: Page, label = 'E2E'): Promise<
   await page.goto('/overview');
   await expect(page.getByText('Server online')).toBeVisible();
   await page.getByRole('main').getByRole('button', { name: 'New connection' }).click();
+  // The dialog first asks which kind of database.
+  await page.getByRole('button', { name: /^MySQL —/ }).click();
   // Scoped to the dialog: other labelled elements (e.g. a "SupportTickets" tree row) match too.
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Connection name').fill(name);
@@ -51,4 +53,58 @@ export async function chooseOption(
       : listbox.getByRole('option', { name: option.label, exact: true });
   await target.first().click();
   await expect(listbox).toBeHidden();
+}
+
+/** Controls on screen whose middle is covered by something else, or clipped with no scrolling to it. */
+export async function unclickable(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const controls = document.querySelectorAll(
+      'button, a[href], [role="tab"], [role="combobox"], input, textarea',
+    );
+    for (const el of Array.from(controls)) {
+      const r = el.getBoundingClientRect();
+      const st = getComputedStyle(el);
+      if (r.width < 2 || r.height < 2 || st.visibility === 'hidden') continue;
+      if (st.pointerEvents === 'none' || Number(st.opacity) === 0) continue;
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
+      // Below the fold of a scrollable box is fine: scrolling reaches it.
+      let scrolledAway = false;
+      let clipped = false;
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        const cs = getComputedStyle(a);
+        if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+        const ar = a.getBoundingClientRect();
+        const outY = y < ar.top || y > ar.bottom;
+        const outX = x < ar.left || x > ar.right;
+        if (!outX && !outY) continue;
+        const scrollY = /auto|scroll/.test(cs.overflowY) && a.scrollHeight > a.clientHeight;
+        const scrollX = /auto|scroll/.test(cs.overflowX) && a.scrollWidth > a.clientWidth;
+        if ((outY && !scrollY) || (outX && !scrollX)) clipped = true;
+        else scrolledAway = true;
+        break;
+      }
+      const name = (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40);
+      if (clipped) {
+        out.push(`${name}: clipped`);
+        continue;
+      }
+      if (scrolledAway) continue;
+      const hit = document.elementFromPoint(x, y);
+      if (hit && (hit === el || el.contains(hit))) continue;
+      // Inside a scroll box but past the edge of an outer one (a zone that scrolls).
+      let outer = false;
+      for (let a: Element | null = el; a; a = a.parentElement) {
+        const zone = a.closest('[data-dock-zone]');
+        if (!zone) break;
+        const zr = zone.getBoundingClientRect();
+        outer = y < zr.top || y > zr.bottom || x < zr.left || x > zr.right;
+        break;
+      }
+      if (!outer) out.push(`${name}: covered by ${hit?.tagName ?? 'nothing'}`);
+    }
+    return out;
+  });
 }

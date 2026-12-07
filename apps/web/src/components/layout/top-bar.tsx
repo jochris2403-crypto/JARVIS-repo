@@ -7,15 +7,11 @@ import {
   SlidersHorizontal,
   ZoomIn,
 } from 'lucide-react';
-import { Fragment } from 'react';
-import { useNavigate } from 'react-router';
-import { SETTINGS_PATH } from '@/app/paths';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -25,12 +21,13 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { ThemeSwatch } from '@/components/ui/theme-swatch';
 import { Tooltip } from '@/components/ui/tooltip';
-import { getTheme, THEME_FAMILIES, THEMES, themesInFamily } from '@/lib/themes';
+import { HomerContext } from '@/features/homer/homer-context';
+import { KarenContext } from '@/features/karen/karen-context';
+import { getTheme } from '@/lib/themes';
 import { modKeyLabel } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth-store';
-import { normalizeUiScale, UI_SCALES, useUiStore, type ThemePreference } from '@/stores/ui-store';
+import { normalizeUiScale, UI_SCALES, useUiStore } from '@/stores/ui-store';
 import { ConnectionSwitcher, DatabaseSwitcher } from '@/features/connections/connection-switcher';
 import { RepoContext } from '@/features/edith/repo-context';
 import { useActiveModule } from '@/hooks/use-active-module';
@@ -54,6 +51,8 @@ export function TopBar() {
 function ConnectionContext() {
   const module = useActiveModule();
   if (module === 'edith' || module === 'friday') return <RepoContext />;
+  if (module === 'homer') return <HomerContext />;
+  if (module === 'karen') return <KarenContext />;
   return (
     <div className="flex shrink-0 items-center gap-1.5">
       <ConnectionSwitcher />
@@ -63,9 +62,7 @@ function ConnectionContext() {
 }
 
 function SettingsMenu() {
-  const navigate = useNavigate();
   const theme = useUiStore((s) => s.theme);
-  const setTheme = useUiStore((s) => s.setTheme);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const uiScale = useUiStore((s) => s.uiScale);
   const setUiScale = useUiStore((s) => s.setUiScale);
@@ -84,36 +81,10 @@ function SettingsMenu() {
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <Palette /> Theme
-            <span className="ml-auto text-2xs text-fg-subtle">{getTheme(theme).label}</span>
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="max-h-[min(32rem,80vh)] w-52 overflow-y-auto">
-            <DropdownMenuRadioGroup
-              value={theme}
-              onValueChange={(value) => setTheme(value as ThemePreference)}
-            >
-              <DropdownMenuLabel>Standard</DropdownMenuLabel>
-              {THEMES.filter((t) => t.group === 'standard').map((t) => (
-                <DropdownMenuRadioItem key={t.id} value={t.id}>
-                  <ThemeSwatch colors={t.swatch} className="size-3.5" /> {t.label}
-                </DropdownMenuRadioItem>
-              ))}
-              <DropdownMenuSeparator />
-              {THEME_FAMILIES.map((family) => (
-                <Fragment key={family.id}>
-                  <DropdownMenuLabel>{family.label}</DropdownMenuLabel>
-                  {themesInFamily(family.id).map((t) => (
-                    <DropdownMenuRadioItem key={t.id} value={t.id}>
-                      <ThemeSwatch colors={t.swatch} className="size-3.5" /> {t.variant}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </Fragment>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
+        <DropdownMenuItem onSelect={() => useUiStore.getState().setSettingsOpen(true)}>
+          <Palette /> Theme…
+          <span className="ml-auto text-2xs text-fg-subtle">{getTheme(theme).label}</span>
+        </DropdownMenuItem>
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
             <ZoomIn /> Interface scale
@@ -142,7 +113,7 @@ function SettingsMenu() {
           <DropdownMenuShortcut>{modKeyLabel} B</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => void navigate(SETTINGS_PATH)}>
+        <DropdownMenuItem onSelect={() => useUiStore.getState().setSettingsOpen(true)}>
           <Settings /> Settings
           <DropdownMenuShortcut>{modKeyLabel} ,</DropdownMenuShortcut>
         </DropdownMenuItem>

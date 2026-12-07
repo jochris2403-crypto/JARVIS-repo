@@ -1,24 +1,26 @@
+import { getEngine } from '@jarvis/shared';
 import type {
+  CassandraClusterInfo,
+  CqlKeyspaceObjects,
   DatabaseSchema,
-  Relationship,
   RoutineInfo,
   TableInfo,
   TriggerInfo,
 } from '@jarvis/shared';
+import { useStructureLocked } from './use-structure-locked';
 import {
-  ArrowDownLeft,
-  ArrowUpRight,
   Braces,
   Code2,
+  Eraser,
   Eye,
+  TextCursorInput,
+  Trash2,
   Columns3,
   Hash,
-  Link2,
-  ListOrdered,
+  KeyRound,
   Network,
   Plus,
   Rows3,
-  ShieldCheck,
   SquareFunction,
   Table2,
   Workflow,
@@ -28,6 +30,10 @@ import {
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { schemaObjectPath, type SchemaTab } from '@/app/paths';
+import { useActiveEngine } from '@/hooks/use-module-nav';
+import { CqlTableStructure } from '@/features/structure/cassandra/cql-table-structure';
+import { structurePath } from '@/features/structure/paths';
+import { TableStructure } from '@/features/structure/table-structure';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -36,11 +42,8 @@ import { useExplorerStore } from '@/features/explorer/explorer-store';
 import { ObjectActionsButton } from '@/features/explorer/object-actions';
 import {
   columnKeys,
-  isExternal,
   KIND_LABELS,
   routineSignature,
-  tableRelationships,
-  uniqueConstraints,
   type KeyBadge,
   type ObjectRef,
 } from '@/features/explorer/tree-model';
@@ -48,6 +51,7 @@ import { countRowsExactly, useObjectActions } from '@/features/explorer/use-obje
 import { cn, formatBytes, formatCount } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
 import { DefinitionPanel } from './definition-panel';
+import { WorkspaceName } from '@/components/names';
 
 // ── Shared layout ────────────────────────────────────────────────────────────
 
@@ -303,178 +307,6 @@ function ColumnsTable({ table }: { table: TableInfo }) {
   );
 }
 
-function IndexesTable({ table }: { table: TableInfo }) {
-  if (table.indexes.length === 0) return <Empty>This table has no indexes.</Empty>;
-  return (
-    <DataTable label="Indexes" head={['Name', 'Kind', 'Columns', 'Algorithm']}>
-      {table.indexes.map((index) => (
-        <tr key={index.name} className="hover:bg-surface-hover">
-          <th scope="row" className={cn(cell, mono, 'font-normal text-fg')}>
-            {index.name}
-          </th>
-          <td className={cell}>
-            <Badge tone={index.primary ? 'warning' : index.unique ? 'success' : 'neutral'}>
-              {index.primary ? 'Primary' : index.unique ? 'Unique' : 'Index'}
-            </Badge>
-          </td>
-          <td className={cn(cell, mono, 'text-fg-muted')}>
-            {index.columns
-              .map((c) =>
-                c.name === null ? 'expression' : c.subPart ? `${c.name}(${c.subPart})` : c.name,
-              )
-              .join(', ')}
-          </td>
-          <td className={cn(cell, 'text-fg-muted')}>{index.type}</td>
-        </tr>
-      ))}
-    </DataTable>
-  );
-}
-
-function ConstraintsTable({ table, database }: { table: TableInfo; database: string }) {
-  const rows: {
-    type: string;
-    tone: 'warning' | 'success' | 'accent' | 'neutral';
-    name: string;
-    detail: ReactNode;
-  }[] = [];
-  if (table.primaryKey.length > 0) {
-    rows.push({
-      type: 'Primary key',
-      tone: 'warning',
-      name: 'PRIMARY',
-      detail: table.primaryKey.join(', '),
-    });
-  }
-  for (const index of uniqueConstraints(table)) {
-    rows.push({
-      type: 'Unique',
-      tone: 'success',
-      name: index.name,
-      detail: index.columns.map((c) => c.name ?? 'expression').join(', '),
-    });
-  }
-  for (const fk of table.foreignKeys) {
-    rows.push({
-      type: 'Foreign key',
-      tone: 'accent',
-      name: fk.name,
-      detail: (
-        <>
-          ({fk.columns.join(', ')}) →{' '}
-          {fk.referencedSchema === database ? (
-            <ObjectLink object={{ kind: 'table', name: fk.referencedTable }} />
-          ) : (
-            `${fk.referencedSchema}.${fk.referencedTable}`
-          )}
-          ({fk.referencedColumns.join(', ')})
-          <span className="text-fg-subtle">
-            {' '}
-            on delete {fk.onDelete.toLowerCase()} · on update {fk.onUpdate.toLowerCase()}
-          </span>
-        </>
-      ),
-    });
-  }
-  for (const check of table.checks) {
-    rows.push({
-      type: 'Check',
-      tone: 'neutral',
-      name: check.name,
-      detail: (
-        <>
-          {check.clause}
-          {!check.enforced && <span className="text-warning"> (not enforced)</span>}
-        </>
-      ),
-    });
-  }
-  if (rows.length === 0) return <Empty>This table has no constraints.</Empty>;
-  return (
-    <DataTable label="Constraints" head={['Type', 'Name', 'Definition']}>
-      {rows.map((row) => (
-        <tr key={`${row.type}:${row.name}`} className="hover:bg-surface-hover">
-          <td className={cell}>
-            <Badge tone={row.tone}>{row.type}</Badge>
-          </td>
-          <th scope="row" className={cn(cell, mono, 'font-normal text-fg')}>
-            {row.name}
-          </th>
-          <td className={cn(cell, mono, 'text-fg-muted')}>{row.detail}</td>
-        </tr>
-      ))}
-    </DataTable>
-  );
-}
-
-function RelationshipList({
-  schema,
-  title,
-  icon: Icon,
-  relationships,
-  direction,
-  empty,
-}: {
-  schema: DatabaseSchema;
-  title: string;
-  icon: LucideIcon;
-  relationships: Relationship[];
-  direction: 'parent' | 'child';
-  empty: string;
-}) {
-  return (
-    <section aria-label={title} className="px-4 py-3">
-      <h3 className="mb-2 flex items-center gap-1.5 text-2xs font-medium tracking-wide text-fg-subtle uppercase">
-        <Icon className="size-3.5" /> {title}
-        <span className="font-mono tabular-nums">{relationships.length}</span>
-      </h3>
-      {relationships.length === 0 ? (
-        <p className="text-xs text-fg-muted">{empty}</p>
-      ) : (
-        <ul className="flex flex-col gap-1.5">
-          {relationships.map((r) => {
-            const other = direction === 'parent' ? r.toTable : r.fromTable;
-            const external = direction === 'parent' && isExternal(schema, r);
-            return (
-              <li
-                key={r.id}
-                className="rounded-md border border-border bg-surface-raised px-3 py-2 text-xs"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  {external ? (
-                    <span className="font-mono text-fg">
-                      {r.toSchema}.{r.toTable}
-                    </span>
-                  ) : (
-                    <ObjectLink object={{ kind: 'table', name: other }} tab="relationships" />
-                  )}
-                  <Badge>
-                    {r.cardinality === 'one-to-one'
-                      ? 'one-to-one'
-                      : direction === 'parent'
-                        ? 'many-to-one'
-                        : 'one-to-many'}
-                  </Badge>
-                  {external && <Badge tone="warning">other database</Badge>}
-                  <span className="ml-auto font-mono text-2xs text-fg-subtle">
-                    {r.constraintName}
-                  </span>
-                </div>
-                <p className="mt-1 font-mono text-fg-muted">
-                  {r.fromTable}({r.fromColumns.join(', ')}) → {r.toTable}({r.toColumns.join(', ')})
-                </p>
-                <p className="mt-0.5 text-2xs text-fg-subtle">
-                  on delete {r.onDelete.toLowerCase()} · on update {r.onUpdate.toLowerCase()}
-                </p>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 function TriggersTable({ triggers }: { triggers: TriggerInfo[] }) {
   return (
     <DataTable label="Triggers" head={['Name', 'Timing', 'Event', 'Order']}>
@@ -493,19 +325,59 @@ function TriggersTable({ triggers }: { triggers: TriggerInfo[] }) {
 }
 
 function TableActions({ object }: { object: ObjectRef }) {
+  const navigate = useNavigate();
   const actions = useObjectActions(object);
-  const run = (id: string) => actions.find((a) => a.id === id)?.run();
+  const engine = useActiveEngine();
+  const readOnly = useStructureLocked();
+  const action = (id: string) => actions.find((a) => a.id === id);
+  const erd = action('erd');
+  const query = action('query');
+  const table = object.kind === 'table';
   return (
     <>
-      <Button size="sm" variant="ghost" onClick={() => run('data')}>
+      <Button size="sm" variant="ghost" onClick={() => action('data')?.run()}>
         <Rows3 /> Browse data
       </Button>
-      <Button size="sm" variant="ghost" onClick={() => run('erd')}>
-        <Network /> Diagram
-      </Button>
-      <Button size="sm" onClick={() => run('query')}>
-        <Plus /> Add to query
-      </Button>
+      {erd && (
+        <Button size="sm" variant="ghost" onClick={erd.run}>
+          <Network /> <WorkspaceName id="relationships" />
+        </Button>
+      )}
+      {query && (
+        <Button size="sm" variant="ghost" onClick={query.run}>
+          <Plus /> Add to query
+        </Button>
+      )}
+      {table && !readOnly && (
+        <>
+          <div aria-hidden className="mx-0.5 h-5 w-px bg-border" />
+          {engine !== 'cassandra' && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void navigate(structurePath(object.name, 'rename'))}
+            >
+              <TextCursorInput /> Rename
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="hover:text-danger"
+            onClick={() => void navigate(structurePath(object.name, 'truncate'))}
+          >
+            <Eraser /> Truncate
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="hover:text-danger"
+            onClick={() => void navigate(structurePath(object.name, 'drop'))}
+          >
+            <Trash2 /> Drop
+          </Button>
+        </>
+      )}
     </>
   );
 }
@@ -515,12 +387,28 @@ interface DetailsProps {
   onTabChange: (tab: SchemaTab) => void;
 }
 
+/** What the tree's sections open on a table: its structure tab. */
+const TABLE_TAB: Partial<Record<SchemaTab, SchemaTab>> = {
+  constraints: 'foreign-keys',
+  relationships: 'foreign-keys',
+};
+
+/** Cassandra keyspace objects for the table views, loaded once by Schematics. */
+export interface CqlContext {
+  objects: CqlKeyspaceObjects | null;
+  cluster: CassandraClusterInfo | null;
+  onChanged: () => void;
+}
+
 export function TableDetails({
   schema,
   table,
   tab,
   onTabChange,
-}: DetailsProps & { schema: DatabaseSchema; table: TableInfo }) {
+  cql,
+}: DetailsProps & { schema: DatabaseSchema; table: TableInfo; cql?: CqlContext }) {
+  const readOnly = useStructureLocked();
+  const engine = getEngine(useActiveEngine());
   const object: ObjectRef = { kind: table.type, name: table.name };
   const definition: TabSpec = {
     id: 'definition',
@@ -528,15 +416,15 @@ export function TableDetails({
     icon: Code2,
     content: <DefinitionPanel object={object} />,
   };
-  const columns: TabSpec = {
-    id: 'columns',
-    label: 'Columns',
-    icon: Columns3,
-    count: table.columns.length,
-    content: <ColumnsTable table={table} />,
-  };
 
   if (table.type === 'view') {
+    const columns: TabSpec = {
+      id: 'columns',
+      label: 'Columns',
+      icon: Columns3,
+      count: table.columns.length,
+      content: <ColumnsTable table={table} />,
+    };
     return (
       <>
         <Header object={object} icon={KIND_ICON.view} subtitle={`${table.columns.length} columns`}>
@@ -547,72 +435,44 @@ export function TableDetails({
     );
   }
 
-  const { outgoing, incoming } = tableRelationships(schema, table.name);
-  const triggers = schema.triggers.filter((t) => t.table === table.name);
-  const constraintTotal =
-    (table.primaryKey.length > 0 ? 1 : 0) +
-    uniqueConstraints(table).length +
-    table.foreignKeys.length +
-    table.checks.length;
-
-  const tabs: TabSpec[] = [
-    columns,
-    {
-      id: 'indexes',
-      label: 'Indexes',
-      icon: ListOrdered,
-      count: table.indexes.length,
-      content: <IndexesTable table={table} />,
-    },
-    {
-      id: 'constraints',
-      label: 'Constraints',
-      icon: ShieldCheck,
-      count: constraintTotal,
-      content: <ConstraintsTable table={table} database={schema.database} />,
-    },
-    {
-      id: 'relationships',
-      label: 'Relationships',
-      icon: Link2,
-      count: outgoing.length + incoming.length,
-      content: (
-        <>
-          <RelationshipList
-            schema={schema}
-            title="References"
-            icon={ArrowUpRight}
-            relationships={outgoing}
-            direction="parent"
-            empty="This table has no foreign keys."
-          />
-          <RelationshipList
-            schema={schema}
-            title="Referenced by"
-            icon={ArrowDownLeft}
-            relationships={incoming}
-            direction="child"
-            empty="No other table has a foreign key to this one."
-          />
-          <p className="px-4 pb-4 text-2xs text-fg-subtle">
-            Declared foreign keys only. Inferred links are shown, labelled as such, in the
-            Relationship Designer.
-          </p>
-        </>
+  if (cql) {
+    // Cassandra: columns with their key roles, indexes, views and options, all editable.
+    const cqlTable = cql.objects?.tables.find((t) => t.name === table.name);
+    const structure: TabSpec = {
+      id: 'structure',
+      label: 'Structure',
+      icon: Columns3,
+      content: cqlTable ? (
+        <CqlTableStructure
+          objects={cql.objects!}
+          table={cqlTable}
+          cluster={cql.cluster}
+          readOnly={readOnly}
+          onChanged={cql.onChanged}
+        />
+      ) : (
+        <div role="status" className="flex items-center gap-2 px-4 py-6 text-xs text-fg-muted">
+          <Spinner label={`Reading ${table.name}`} /> Reading {table.name}…
+        </div>
       ),
-    },
-  ];
-  if (triggers.length > 0) {
-    tabs.push({
-      id: 'triggers',
-      label: 'Triggers',
-      icon: Zap,
-      count: triggers.length,
-      content: <TriggersTable triggers={triggers} />,
-    });
+    };
+    return (
+      <>
+        <Header object={object} icon={KIND_ICON.table} subtitle={table.comment || undefined}>
+          <TableActions object={object} />
+        </Header>
+        <DetailsTabs tabs={[structure, definition]} tab={tab} onTabChange={onTabChange} />
+      </>
+    );
   }
-  tabs.push(definition);
 
+  if (!engine.ddlTools) {
+    return (
+      <BrowseOnlyTable table={table} tab={tab} onTabChange={onTabChange} definition={definition} />
+    );
+  }
+
+  const triggers = schema.triggers.filter((t) => t.table === table.name);
   const size = table.dataBytes === null ? null : table.dataBytes + (table.indexBytes ?? 0);
   return (
     <>
@@ -643,6 +503,103 @@ export function TableDetails({
             'Next auto-increment',
             table.autoIncrement === null ? null : formatCount(table.autoIncrement),
           ],
+          ['Created', table.createdAt],
+          ['Last updated', table.updatedAt],
+        ]}
+      />
+      <TableStructure
+        schema={schema}
+        table={table}
+        tab={(tab && TABLE_TAB[tab]) ?? tab ?? 'columns'}
+        onTabChange={(next) => onTabChange(next as SchemaTab)}
+        extraTabs={
+          triggers.length > 0
+            ? [
+                {
+                  id: 'triggers',
+                  label: 'Triggers',
+                  icon: Zap,
+                  count: triggers.length,
+                  content: <TriggersTable triggers={triggers} />,
+                },
+              ]
+            : []
+        }
+      />
+    </>
+  );
+}
+
+/**
+ * A table of an engine whose structure is changed in the Workshop (ClickHouse, an
+ * Elasticsearch index): its facts, columns or fields, skipping indexes, and definition.
+ */
+function BrowseOnlyTable({
+  table,
+  tab,
+  onTabChange,
+  definition,
+}: DetailsProps & { table: TableInfo; definition: TabSpec }) {
+  const engine = getEngine(useActiveEngine());
+  const elastic = engine.id === 'elasticsearch';
+  const object: ObjectRef = { kind: table.type, name: table.name };
+  const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+  const size = table.dataBytes;
+  const secondary = table.indexes.filter((i) => !i.primary);
+  const tabs: TabSpec[] = [
+    {
+      id: 'columns',
+      label: cap(engine.columnNounPlural),
+      icon: Columns3,
+      count: table.columns.length,
+      content: <ColumnsTable table={table} />,
+    },
+    ...(secondary.length > 0
+      ? [
+          {
+            id: 'indexes' as SchemaTab,
+            label: 'Skipping indexes',
+            icon: KeyRound,
+            count: secondary.length,
+            content: (
+              <DataTable label="Skipping indexes" head={['Name', 'Type', 'Expression']}>
+                {secondary.map((ix) => (
+                  <tr key={ix.name} className="hover:bg-surface-hover">
+                    <th scope="row" className={cn(cell, mono, 'font-normal text-fg')}>
+                      {ix.name}
+                    </th>
+                    <td className={cn(cell, mono, 'text-fg-muted')}>{ix.type}</td>
+                    <td className={cn(cell, mono, 'text-fg-muted')}>
+                      {ix.columns.map((c) => c.name ?? '(expression)').join(', ')}
+                    </td>
+                  </tr>
+                ))}
+              </DataTable>
+            ),
+          },
+        ]
+      : []),
+    { ...definition, label: elastic ? 'Settings & mappings' : 'Definition' },
+  ];
+  return (
+    <>
+      <Header object={object} icon={KIND_ICON.table} subtitle={table.comment || undefined}>
+        <TableActions object={object} />
+      </Header>
+      <Facts
+        items={[
+          [cap(engine.rowNounPlural), <RowCount key="rows" table={table} />],
+          [cap(engine.columnNounPlural), formatCount(table.columns.length)],
+          [
+            elastic ? 'Document key' : 'Sorting key',
+            table.primaryKey.length > 0 ? (
+              <span className="font-mono">{table.primaryKey.join(', ')}</span>
+            ) : (
+              'none'
+            ),
+          ],
+          [elastic ? 'Kind' : 'Engine', table.engine],
+          ['Size', size === null ? null : formatBytes(size)],
           ['Created', table.createdAt],
           ['Last updated', table.updatedAt],
         ]}

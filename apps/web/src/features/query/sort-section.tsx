@@ -4,12 +4,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { useQueryDialect } from './engine';
 import { decodeOperand, encodeOperand, move, newId, type SortPick } from './model';
 import { Hint, OperandSelect, RemoveButton, Section } from './parts';
 import { useBuilderScope } from './scope';
 
 export function SortSection({ schema, hasIssue }: { schema: DatabaseSchema; hasIssue: boolean }) {
   const { state, update } = useBuilderScope();
+  const dialect = useQueryDialect();
 
   const patch = (id: string, changes: Partial<SortPick>) =>
     update((b) => ({
@@ -119,7 +121,9 @@ export function SortSection({ schema, hasIssue }: { schema: DatabaseSchema; hasI
         </Field>
       </div>
       {state.orderBy.length === 0 && (
-        <Hint>Without a sort, MySQL may return rows in any order, so pages can overlap.</Hint>
+        <Hint>
+          Without a sort, {dialect.label} may return rows in any order, so pages can overlap.
+        </Hint>
       )}
     </Section>
   );

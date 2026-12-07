@@ -29,14 +29,23 @@ export class LspClient {
   private exitListeners: ((code: number | null) => void)[] = [];
   exited = false;
 
-  constructor(command: string, args: string[], env: NodeJS.ProcessEnv, cwd: string) {
+  private readonly name: string;
+
+  constructor(
+    command: string,
+    args: string[],
+    env: NodeJS.ProcessEnv,
+    cwd: string,
+    options: { name?: string; onStderr?: (text: string) => void } = {},
+  ) {
+    this.name = options.name ?? 'Copilot';
     this.child = spawn(command, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     this.child.stdout.on('data', (chunk: Buffer) => this.onData(chunk));
     // Warnings (e.g. node:sqlite being experimental) go to stderr; they are not protocol.
-    this.child.stderr.on('data', () => {});
+    this.child.stderr.on('data', (chunk: Buffer) => options.onStderr?.(chunk.toString('utf8')));
     this.child.on('exit', (code) => {
       this.exited = true;
-      for (const { reject } of this.pending.values()) reject(new Error('Copilot stopped'));
+      for (const { reject } of this.pending.values()) reject(new Error(`${this.name} stopped`));
       this.pending.clear();
       for (const l of this.exitListeners) l(code);
     });
@@ -58,7 +67,7 @@ export class LspClient {
   }
 
   request<T>(method: string, params: unknown, signal?: AbortSignal): Promise<T> {
-    if (this.exited) return Promise.reject(new Error('Copilot is not running'));
+    if (this.exited) return Promise.reject(new Error(`${this.name} is not running`));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
@@ -74,6 +83,11 @@ export class LspClient {
 
   notify(method: string, params: unknown) {
     if (!this.exited) this.write({ jsonrpc: '2.0', method, params });
+  }
+
+  /** The process id, to stop exactly this process. */
+  get pid(): number | undefined {
+    return this.child.pid;
   }
 
   stop() {

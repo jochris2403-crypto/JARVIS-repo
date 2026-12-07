@@ -38,7 +38,16 @@ function contents(d: ManagedDatabase): string {
  * The databases on the connection, with what information_schema reports about
  * them. Choosing one makes it the active database; create and drop live here.
  */
-export function DatabasesPanel({ readOnly }: { readOnly: boolean }) {
+export function DatabasesPanel({
+  readOnly,
+  className,
+  startCreating = false,
+}: {
+  readOnly: boolean;
+  className?: string;
+  /** Open with the create dialog showing (the top bar's "New database…"). */
+  startCreating?: boolean;
+}) {
   const connectionId = useConnectionStore((s) => s.activeId);
   const activeDatabase = useConnectionStore((s) => s.activeDatabase);
   // The store's list changes after creates/drops (here or in typed SQL): re-read stats then.
@@ -51,7 +60,7 @@ export function DatabasesPanel({ readOnly }: { readOnly: boolean }) {
   const [filter, setFilter] = useState('');
   const [showSystem, setShowSystem] = useState(false);
   const [dialog, setDialog] = useState<{ kind: 'create' } | { kind: 'drop'; name: string } | null>(
-    null,
+    startCreating && !readOnly ? { kind: 'create' } : null,
   );
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
@@ -81,7 +90,7 @@ export function DatabasesPanel({ readOnly }: { readOnly: boolean }) {
   return (
     <section
       aria-label="Databases"
-      className="flex w-80 shrink-0 flex-col border-r border-border bg-surface"
+      className={cn('flex w-80 shrink-0 flex-col border-r border-border bg-surface', className)}
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <h2 className="text-xs font-semibold">Databases</h2>
@@ -202,7 +211,7 @@ export function DatabasesPanel({ readOnly }: { readOnly: boolean }) {
                       content={
                         d.system
                           ? 'MySQL system databases cannot be dropped'
-                          : "The connection's default database cannot be dropped from JARVIS"
+                          : "The connection's default database cannot be dropped from S.T.A.R.K."
                       }
                     >
                       <span className="p-1 text-fg-subtle" aria-hidden>

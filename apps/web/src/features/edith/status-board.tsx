@@ -24,6 +24,7 @@ import { selectActiveRepo, useActiveStatus, useEdithStore } from './edith-store'
 import { CodeBadge } from './file-row';
 import { CONFLICT_LABEL, groupStatus, shortSha, splitPath } from './model';
 import { useGitQuery } from './use-git-query';
+import { names } from '@/lib/names';
 
 /**
  * `git status`, visualised: where each change sits on its way from the working
@@ -73,7 +74,7 @@ function Board({ onClose }: { onClose: () => void }) {
       <header className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-5 py-3">
         <div className="flex min-w-0 flex-col">
           <span className="text-2xs font-semibold tracking-[0.18em] text-fg-subtle uppercase">
-            E.D.I.T.H. · git status
+            {names().stark ? 'E.D.I.T.H. · git status' : 'git status'}
           </span>
           <span className="truncate text-sm font-semibold text-fg">{repo?.name}</span>
         </div>

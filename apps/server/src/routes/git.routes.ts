@@ -1,6 +1,7 @@
 import { Router, type Request } from 'express';
 import {
   gitBranchCreateInputSchema,
+  gitBrowseQuerySchema,
   gitBranchDeleteInputSchema,
   gitBranchRenameInputSchema,
   gitCheckoutInputSchema,
@@ -57,6 +58,44 @@ const pushTagSchema = z.strictObject({
   delete: z.boolean().default(false),
 });
 
+const RAW_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  cur: 'image/x-icon',
+  svg: 'image/svg+xml',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  pdf: 'application/pdf',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  m4a: 'audio/mp4',
+  flac: 'audio/flac',
+  aac: 'audio/aac',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  ogv: 'video/ogg',
+  mov: 'video/quicktime',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+};
+
+/** Content type for a previewed file; anything unknown is plain bytes. */
+export function rawContentType(file: string): string {
+  const ext = /\.([^./]+)$/.exec(file)?.[1]?.toLowerCase() ?? '';
+  return RAW_TYPES[ext] ?? 'application/octet-stream';
+}
+
 /**
  * E.D.I.T.H. routes. Every repository route accepts `?worktree=<path>` to act
  * on one of the repository's linked worktrees instead of its main one.
@@ -74,6 +113,11 @@ export function createGitRouter(service: GitService): Router {
     res.json(await service.info());
   });
 
+  router.get('/browse', (req, res) => {
+    const query = parseInput(gitBrowseQuerySchema, req.query);
+    res.json(service.browse(query.path, query.hidden === '1'));
+  });
+
   // Repositories
   router.get('/repos', (_req, res) => {
     res.json(service.listRepos());
@@ -87,6 +131,9 @@ export function createGitRouter(service: GitService): Router {
   router.patch('/repos/:repoId', (req, res) => {
     const { name } = parseInput(gitRepoUpdateInputSchema, req.body);
     res.json(service.renameRepo(parseInput(idSchema, req.params.repoId), name));
+  });
+  router.get('/repos/:repoId/nested', (req, res) => {
+    res.json(service.nestedRepos(parseInput(idSchema, req.params.repoId)));
   });
   router.delete('/repos/:repoId', (req, res) => {
     service.removeRepo(parseInput(idSchema, req.params.repoId));
@@ -124,6 +171,25 @@ export function createGitRouter(service: GitService): Router {
   });
   router.get(r('/file'), async (req, res) => {
     res.json(service.readFile(await ctx(req), parseInput(pathQuerySchema, req.query).path));
+  });
+  // The bytes of a file, for the IDE's image, PDF, audio and video viewers.
+  router.get(r('/raw'), async (req, res) => {
+    const file = parseInput(pathQuerySchema, req.query).path;
+    const { full, size } = service.rawFile(await ctx(req), file);
+    res.setHeader('Content-Type', rawContentType(file));
+    res.setHeader('Content-Length', String(size));
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    // Opened directly, an SVG or HTML file must not run scripts with the app's cookies.
+    // (Chrome refuses to show a PDF in a sandboxed document, and its viewer runs no page script.)
+    if (!file.toLowerCase().endsWith('.pdf')) {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; media-src 'self'; sandbox",
+      );
+    }
+    res.sendFile(full, { dotfiles: 'allow' });
   });
   router.get(r('/files'), async (req, res) => {
     res.json(await service.listFiles(await ctx(req)));

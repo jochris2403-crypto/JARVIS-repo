@@ -1,4 +1,5 @@
 import type { ConnectionProfile } from '@jarvis/shared';
+import { EngineMark } from './engine-mark';
 import { Ellipsis, Lock, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -59,7 +60,7 @@ export function ConnectionList() {
         size="sm"
         icon={Plug}
         title="No connections"
-        description="Add a MySQL server to start exploring."
+        description="Add a MySQL, PostgreSQL, Cassandra, ClickHouse or Elasticsearch server to start exploring."
         actions={
           <Button
             size="xs"
@@ -92,9 +93,9 @@ export function ConnectionList() {
             <span className="font-mono text-fg">
               {deleting?.user}@{deleting?.host}:{deleting?.port}
             </span>{' '}
-            will be removed from JARVIS
+            will be removed from S.T.A.R.K.
             {deleting?.connected ? ' and the open session will be closed' : ''}. Nothing on the
-            MySQL server is changed.
+            server is changed.
           </>
         }
         confirmLabel="Delete connection"
@@ -150,6 +151,7 @@ function ConnectionRow({
         <StatusDot tone={busy ? 'pending' : profile.connected ? 'online' : 'idle'} />
         <span className="flex min-w-0 flex-col">
           <span className="flex items-center gap-1.5">
+            <EngineMark engine={profile.engine} />
             <span className={cn('truncate text-sm', active ? 'font-medium text-fg' : 'text-fg')}>
               {profile.name}
             </span>

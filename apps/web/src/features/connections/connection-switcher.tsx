@@ -1,4 +1,8 @@
-import { ChevronDown, Database, Lock, Plus, RefreshCw, Unplug } from 'lucide-react';
+import { getEngine } from '@jarvis/shared';
+import { ChevronDown, Database, DatabaseZap, Lock, Plus, RefreshCw, Unplug } from 'lucide-react';
+import { useActiveEngine } from '@/hooks/use-module-nav';
+import { EngineMark } from './engine-mark';
+import { ManageDatabasesDialog } from './manage-databases-dialog';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { ComboboxList, type ComboboxItem } from '@/components/ui/combobox-list';
@@ -33,6 +37,7 @@ export function ConnectionSwitcher() {
         render: (
           <>
             <StatusDot tone={profile.connected ? 'online' : 'idle'} />
+            <EngineMark engine={profile.engine} />
             <span className="flex min-w-0 flex-col">
               <span className="truncate">{profile.name}</span>
               <span className="truncate font-mono text-2xs font-normal text-fg-subtle">
@@ -110,7 +115,10 @@ function SwitcherAction({ onClick, children }: { onClick: () => void; children: 
   );
 }
 
-/** Database picker for the active connection, plus a schema refresh control. */
+/**
+ * Database (PostgreSQL schema, Cassandra keyspace) picker for the active connection,
+ * with create, rename and drop behind "Manage…", plus a schema refresh control.
+ */
 export function DatabaseSwitcher({ className }: { className?: string }) {
   const hasActive = useConnectionStore((s) => s.activeId !== null);
   const databases = useConnectionStore((s) => s.databases);
@@ -118,8 +126,19 @@ export function DatabaseSwitcher({ className }: { className?: string }) {
   const activeDatabase = useConnectionStore((s) => s.activeDatabase);
   const schemaLoading = useConnectionStore((s) => s.schemaStatus === 'loading');
   const selectDatabase = useConnectionStore((s) => s.selectDatabase);
+  const engine = getEngine(useActiveEngine());
+  const noun = engine.databaseNoun;
+  const nouns = engine.databaseNounPlural;
+  const Nouns = nouns[0]!.toUpperCase() + nouns.slice(1);
   const refreshSchema = useConnectionStore((s) => s.refreshSchema);
+  const readOnly = useConnectionStore(selectActiveProfile)?.readOnly ?? false;
   const [open, setOpen] = useState(false);
+  // Which way the manage dialog opened: on the list, or creating straight away.
+  const [managing, setManaging] = useState<'list' | 'create' | null>(null);
+  const manage = (how: 'list' | 'create') => {
+    setOpen(false);
+    setManaging(how);
+  };
 
   // User databases first, then system ones, each under a heading.
   const items = useMemo<ComboboxItem[]>(
@@ -127,10 +146,10 @@ export function DatabaseSwitcher({ className }: { className?: string }) {
       [...databases.filter((d) => !d.system), ...databases.filter((d) => d.system)].map((db) => ({
         value: db.name,
         label: db.name,
-        group: db.system ? 'System' : 'Databases',
+        group: db.system ? 'System' : Nouns,
         className: cn('font-mono', db.system && 'text-fg-muted'),
       })),
-    [databases],
+    [databases, Nouns],
   );
 
   if (!hasActive) {
@@ -141,7 +160,7 @@ export function DatabaseSwitcher({ className }: { className?: string }) {
           className,
         )}
       >
-        <Database className="size-3.5" /> No database
+        <Database className="size-3.5" /> No {noun}
       </span>
     );
   }
@@ -153,16 +172,16 @@ export function DatabaseSwitcher({ className }: { className?: string }) {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
           className={triggerClass}
-          aria-label={activeDatabase ? `Active database: ${activeDatabase}` : 'Select a database'}
+          aria-label={activeDatabase ? `Active ${noun}: ${activeDatabase}` : `Select a ${noun}`}
           disabled={loading}
         >
           {loading ? (
-            <Spinner className="size-3.5" label="Loading databases" />
+            <Spinner className="size-3.5" label={`Loading ${nouns}`} />
           ) : (
             <Database className="size-3.5 shrink-0 text-fg-muted" />
           )}
           <span className={cn('truncate font-mono', activeDatabase ? 'text-fg' : 'text-fg-muted')}>
-            {activeDatabase ?? (loading ? 'Loading…' : 'Select database')}
+            {activeDatabase ?? (loading ? 'Loading…' : `Select ${noun}`)}
           </span>
           <ChevronDown className="size-3 shrink-0 text-fg-subtle" />
         </PopoverTrigger>
@@ -170,24 +189,43 @@ export function DatabaseSwitcher({ className }: { className?: string }) {
           {databases.length === 0 ? (
             <p className="px-2 py-3 text-center text-xs text-fg-muted">
               {databasesStatus === 'error'
-                ? 'Could not list databases.'
-                : 'This account cannot see any databases.'}
+                ? `Could not list ${nouns}.`
+                : `This account cannot see any ${nouns}.`}
             </p>
           ) : (
             <ComboboxList
               items={items}
               value={activeDatabase ?? undefined}
-              label="Databases"
-              searchPlaceholder="Search databases…"
+              label={Nouns}
+              searchPlaceholder={`Search ${nouns}…`}
               onSelect={(name) => {
                 setOpen(false);
                 if (name !== activeDatabase) void selectDatabase(name);
               }}
             />
           )}
+          <div className="flex flex-col border-t border-border p-1">
+            {!readOnly && engine.ddlTools && (
+              <SwitcherAction onClick={() => manage('create')}>
+                <Plus /> New {noun}…
+              </SwitcherAction>
+            )}
+            {engine.ddlTools && (
+              <SwitcherAction onClick={() => manage('list')}>
+                <DatabaseZap /> Manage {nouns}…
+              </SwitcherAction>
+            )}
+          </div>
         </PopoverContent>
       </Popover>
-      <Tooltip content={activeDatabase ? 'Reload schema from the server' : 'Reload database list'}>
+      {managing && (
+        <ManageDatabasesDialog
+          open
+          startCreating={managing === 'create'}
+          onOpenChange={(next) => !next && setManaging(null)}
+        />
+      )}
+      <Tooltip content={activeDatabase ? 'Reload schema from the server' : `Reload ${noun} list`}>
         <Button
           variant="ghost"
           size="icon-sm"

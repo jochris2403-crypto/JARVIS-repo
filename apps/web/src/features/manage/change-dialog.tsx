@@ -1,4 +1,10 @@
-import type { ManageApplyResult, ManageOperation, ManagePreview } from '@jarvis/shared';
+import {
+  getEngine,
+  isPgManageOperation,
+  type AnyManageOperation,
+  type ManageApplyResult,
+  type ManagePreview,
+} from '@jarvis/shared';
 import { ArrowLeft, CircleAlert, Info, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { applyChange, previewChange } from '@/api/manage';
@@ -17,20 +23,41 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
+import { activeEngine, useActiveEngine } from '@/hooks/use-module-nav';
 import { useConnectionStore } from '@/stores/connection-store';
 import { describeError } from './describe-error';
+import { pgDoneMessage } from './postgres/pg-done-message';
 
-/** Brings the client up to date after a change: database list or schema. */
-async function refreshAfter(operation: ManageOperation, result: ManageApplyResult): Promise<void> {
+/** Brings the client up to date after a change: database (keyspace) list or schema. */
+async function refreshAfter(
+  operation: AnyManageOperation,
+  result: ManageApplyResult,
+): Promise<void> {
   const store = useConnectionStore.getState();
-  if (operation.action === 'createDatabase') await store.reloadDatabases();
-  else if (operation.action === 'dropDatabase')
+  if (operation.action === 'renameSchema') {
+    // Follow the active schema to its new name instead of falling back to none.
+    const wasActive = store.activeDatabase === operation.name;
+    await store.reloadDatabases();
+    if (wasActive) await useConnectionStore.getState().selectDatabase(result.database);
+    return;
+  }
+  if (operation.action === 'createSchema') await store.reloadDatabases();
+  else if (operation.action === 'dropSchema')
+    await store.reloadDatabases({ dropped: result.database });
+  else if (
+    operation.action === 'createDatabase' ||
+    operation.action === 'createKeyspace' ||
+    operation.action === 'alterKeyspace'
+  )
+    await store.reloadDatabases();
+  else if (operation.action === 'dropDatabase' || operation.action === 'dropKeyspace')
     await store.reloadDatabases({ dropped: result.database });
   else if (store.activeDatabase === result.database) await store.refreshSchema();
 }
 
-function doneMessage(operation: ManageOperation, result: ManageApplyResult): string {
+function doneMessage(operation: AnyManageOperation, result: ManageApplyResult): string {
   const name = result.name;
+  if (isPgManageOperation(operation)) return pgDoneMessage(operation, name);
   switch (operation.action) {
     case 'createDatabase':
       return `Created database ${name}`;
@@ -54,6 +81,44 @@ function doneMessage(operation: ManageOperation, result: ManageApplyResult): str
       return `Created trigger ${name}`;
     case 'dropTrigger':
       return `Dropped trigger ${name}`;
+    case 'createKeyspace':
+      return `Created keyspace ${name}`;
+    case 'alterKeyspace':
+      return `Changed keyspace ${name}`;
+    case 'dropKeyspace':
+      return `Dropped keyspace ${name}`;
+    case 'createCqlTable':
+      return `Created table ${name}`;
+    case 'addCqlColumns':
+      return `Added ${operation.columns.length === 1 ? 'a column' : 'columns'} to ${name}`;
+    case 'dropCqlColumns':
+      return `Dropped ${operation.columns.length === 1 ? 'a column' : 'columns'} from ${name}`;
+    case 'renameCqlColumn':
+      return `Renamed ${operation.column} to ${operation.newName}`;
+    case 'alterCqlTableOptions':
+      return `Changed the options of ${name}`;
+    case 'dropCqlTable':
+      return `Dropped table ${name}`;
+    case 'truncateCqlTable':
+      return `Emptied table ${name}`;
+    case 'createIndex':
+      return `Created index ${name}`;
+    case 'dropIndex':
+      return `Dropped index ${name}`;
+    case 'createMaterializedView':
+      return `Created materialized view ${name}`;
+    case 'dropMaterializedView':
+      return `Dropped materialized view ${name}`;
+    case 'createType':
+      return `Created type ${name}`;
+    case 'alterType':
+      return `Changed type ${name}`;
+    case 'dropType':
+      return `Dropped type ${name}`;
+    case 'dropFunction':
+      return `Dropped function ${name}`;
+    case 'dropAggregate':
+      return `Dropped aggregate ${name}`;
   }
 }
 
@@ -73,7 +138,7 @@ interface ChangeDialogProps {
   /** Form fields. Without them the dialog opens straight on the review step. */
   children?: ReactNode;
   /** The request the form describes, or null while it is incomplete. */
-  operation: ManageOperation | null;
+  operation: AnyManageOperation | null;
   /** Called after the change was applied and the client refreshed. */
   onApplied?: (result: ManageApplyResult) => void;
   className?: string;
@@ -81,10 +146,10 @@ interface ChangeDialogProps {
 
 type Step =
   | { kind: 'edit'; error: string | null; loading: boolean }
-  | { kind: 'review'; preview: ManagePreview; operation: ManageOperation; error: string | null };
+  | { kind: 'review'; preview: ManagePreview; operation: AnyManageOperation; error: string | null };
 
 /**
- * Every change in Database Management goes through here: the form (if any), then
+ * Every change in Schematics and the database manager goes through here: the form (if any), then
  * the server's preview — the exact statements, risk and consequences — and only
  * then an explicit Apply (with the object's name typed for the worst ones).
  */
@@ -98,12 +163,14 @@ export function ChangeDialog({
   className,
 }: ChangeDialogProps) {
   const connectionId = useConnectionStore((s) => s.activeId);
+  /** SQL or CQL: what the statements are written in. */
+  const language = getEngine(useActiveEngine()).language;
   const hasForm = children !== undefined;
   const [step, setStep] = useState<Step>({ kind: 'edit', error: null, loading: !hasForm });
   const [typed, setTyped] = useState('');
   const [applying, setApplying] = useState(false);
 
-  const review = async (op: ManageOperation) => {
+  const review = async (op: AnyManageOperation) => {
     if (!connectionId) return;
     setStep({ kind: 'edit', error: null, loading: true });
     try {
@@ -140,12 +207,16 @@ export function ChangeDialog({
         operation: step.operation,
         confirm: true,
         confirmText: step.preview.typedConfirmation === null ? undefined : typed,
+        // PostgreSQL refuses (instead of running different SQL) if the database changed meanwhile.
+        ...(isPgManageOperation(step.operation)
+          ? { expectedStatements: step.preview.statements }
+          : {}),
       });
       await refreshAfter(step.operation, result);
       notify('success', doneMessage(step.operation, result), {
         description:
           result.warningCount > 0
-            ? `MySQL reported ${result.warningCount} warning${result.warningCount === 1 ? '' : 's'}.`
+            ? `${getEngine(activeEngine()).label} reported ${result.warningCount} warning${result.warningCount === 1 ? '' : 's'}.`
             : undefined,
       });
       onApplied?.(result);
@@ -189,7 +260,7 @@ export function ChangeDialog({
                   loading={step.loading}
                   onClick={() => operation && void review(operation)}
                 >
-                  Review SQL
+                  Review {language}
                 </Button>
               )}
             </DialogFooter>
@@ -224,9 +295,11 @@ export function ChangeDialog({
                 </ul>
               )}
               <div>
-                <p className="mb-1 text-2xs tracking-wide text-fg-subtle uppercase">SQL to run</p>
+                <p className="mb-1 text-2xs tracking-wide text-fg-subtle uppercase">
+                  {language} to run
+                </p>
                 <pre
-                  aria-label="SQL to run"
+                  aria-label={`${language} to run`}
                   className="max-h-64 overflow-auto rounded-md border border-border bg-bg p-3 font-mono text-xs leading-relaxed whitespace-pre text-fg"
                 >
                   {step.preview.statements.join(';\n\n')}

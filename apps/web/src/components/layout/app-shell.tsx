@@ -9,10 +9,12 @@ import { ConnectionDialog } from '@/features/connections/connection-dialog';
 import { QueryLibraryHost } from '@/features/history/library-host';
 import { useEdithStore } from '@/features/edith/edith-store';
 import { RepoDialogHost } from '@/features/edith/repo-dialog';
+import { ZohoRuntime } from '@/features/zoho/zoho-runtime';
 import { StatusBoard } from '@/features/edith/status-board';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useSystemStore } from '@/stores/system-store';
 import { useUiStore } from '@/stores/ui-store';
+import { SettingsDialog } from '@/features/settings/settings-dialog';
 import { CommandPalette } from './command-palette';
 import { Sidebar } from './sidebar';
 import { StatusBar } from './status-bar';
@@ -80,9 +82,11 @@ export function AppShell() {
         </div>
       </div>
       <CommandPalette />
+      <SettingsDialog />
       <ConnectionDialog />
       <QueryLibraryHost />
       <RepoDialogHost />
+      <ZohoRuntime />
       <StatusBoard />
       <Toaster />
     </TooltipProvider>

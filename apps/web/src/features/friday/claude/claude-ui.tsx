@@ -16,6 +16,7 @@ import { shortcutHint } from '../shortcuts';
 import { startClaude } from './claude-actions';
 import { decide } from './claude-bridge';
 import { useClaudeStore } from './claude-store';
+import { names } from '@/lib/names';
 
 /** Terminal header: start Claude Code; the dot shows whether a session is connected. */
 export function ClaudeButton() {
@@ -28,7 +29,7 @@ export function ClaudeButton() {
       content={
         connected
           ? `Claude Code is connected (${clients}) — click for another session. ${shortcutHint('mentionClaude')} sends the selection.`
-          : 'Start Claude Code in a new terminal; it connects to F.R.I.D.A.Y. by itself'
+          : `Start Claude Code in a new terminal; it connects to ${names().module('friday')} by itself`
       }
     >
       <Button

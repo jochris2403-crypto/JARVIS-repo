@@ -1,5 +1,13 @@
 import type { GitDiff, GitStash } from '@jarvis/shared';
-import { Archive, ArchiveRestore, GitBranchPlus, PackageOpen, Plus, Trash2 } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  GitBranchPlus,
+  GitCompareArrows,
+  PackageOpen,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { useState } from 'react';
 import {
   fetchDiff,
@@ -16,7 +24,9 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Spinner } from '@/components/ui/spinner';
 import { cn, formatRelativeTime } from '@/lib/utils';
+import { useNavigate } from 'react-router';
 import { ChangeCounts, DiffLayoutToggle, DiffView } from './diff-view';
+import { fullDiffHref } from './full-diff-model';
 import { useActiveStatus, useEdithStore } from './edith-store';
 import { PromptDialog } from './prompt-dialog';
 import { Section } from './section';
@@ -24,6 +34,7 @@ import { useGitQuery } from './use-git-query';
 
 /** Shelved work in progress: stash, look inside, apply, pop, branch off, drop. */
 export function StashView() {
+  const navigate = useNavigate();
   const status = useActiveStatus();
   const run = useEdithStore((s) => s.run);
   const stashes = useGitQuery<GitStash[]>((t) => fetchStashes(t));
@@ -139,6 +150,13 @@ export function StashView() {
               </Button>
               <Button size="xs" onClick={() => setBranching(current)}>
                 <GitBranchPlus /> Branch from it
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => navigate(fullDiffHref({ source: 'commit', commit: current.ref }))}
+              >
+                <GitCompareArrows /> Full diff
               </Button>
               <Button
                 size="xs"

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { cellSchema, resultColumnSchema } from './query.js';
 
 export const databaseInfoSchema = z.object({
   name: z.string(),
@@ -186,3 +187,70 @@ export const rowCountResponseSchema = z.object({
   durationMs: z.number(),
 });
 export type RowCountResponse = z.infer<typeof rowCountResponseSchema>;
+
+/** Most rows one Cassandra browse page returns. */
+export const CASSANDRA_PAGE_MAX = 1000;
+
+/**
+ * One page of a Cassandra table, read forward in token order. Cassandra cannot jump to
+ * page N or count cheaply: the next page continues from `pageState`.
+ */
+export const cassandraBrowseRequestSchema = z.object({
+  table: z.string().min(1).max(256),
+  pageSize: z.number().int().min(1).max(CASSANDRA_PAGE_MAX).default(100),
+  /** Opaque token from the previous page; absent for the first page. */
+  pageState: z
+    .string()
+    .max(4096)
+    .regex(/^[0-9a-f]*$/)
+    .optional(),
+  /** Exact-match filters on partition-key columns, column → value (text). */
+  partitionKey: z.record(z.string(), z.string()).optional(),
+});
+export type CassandraBrowseRequest = z.input<typeof cassandraBrowseRequestSchema>;
+
+export const cassandraBrowseResponseSchema = z.object({
+  columns: z.array(resultColumnSchema),
+  rows: z.array(z.array(cellSchema)),
+  /** Continue from here for the next page; null when this was the last one. */
+  pageState: z.string().nullable(),
+  cql: z.string(),
+  durationMs: z.number(),
+});
+export type CassandraBrowseResponse = z.infer<typeof cassandraBrowseResponseSchema>;
+
+/** Most documents one Discover page returns, and how deep from/size paging may go (index.max_result_window). */
+export const ELASTIC_PAGE_MAX = 500;
+export const ELASTIC_WINDOW_MAX = 10_000;
+
+/**
+ * One page of an Elasticsearch index (Discover): a query-string search, sorting and
+ * from/size paging. `query` uses Lucene query-string syntax (`status:active AND age:>30`).
+ */
+export const elasticBrowseRequestSchema = z.object({
+  index: z.string().min(1).max(512),
+  query: z.string().max(10_000).default(''),
+  from: z.number().int().min(0).max(ELASTIC_WINDOW_MAX).default(0),
+  size: z.number().int().min(1).max(ELASTIC_PAGE_MAX).default(50),
+  sort: z
+    .object({ field: z.string().min(1).max(512), direction: z.enum(['asc', 'desc']) })
+    .optional(),
+  /** Exact matches, field → value (a `term` filter each). */
+  filters: z.record(z.string(), z.string()).optional(),
+});
+export type ElasticBrowseRequest = z.input<typeof elasticBrowseRequestSchema>;
+
+export const elasticBrowseResponseSchema = z.object({
+  columns: z.array(resultColumnSchema),
+  rows: z.array(z.array(cellSchema)),
+  /** Whole documents (`_source`), for the document view; same order as `rows`. */
+  documents: z.array(z.record(z.string(), z.unknown())),
+  total: z.number(),
+  /** `gte` when Elasticsearch stopped counting (the total is a lower bound). */
+  totalRelation: z.enum(['eq', 'gte']),
+  /** The search request as sent, for "copy as console request". */
+  request: z.string(),
+  tookMs: z.number(),
+  durationMs: z.number(),
+});
+export type ElasticBrowseResponse = z.infer<typeof elasticBrowseResponseSchema>;

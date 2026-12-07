@@ -1,6 +1,14 @@
-import type { ChatClientMessage, ChatServerMessage, ChatTarget } from '@jarvis/shared';
+import type {
+  ChatAgentId,
+  ChatAttachment,
+  ChatChangeAction,
+  ChatClientMessage,
+  ChatServerMessage,
+  ChatTarget,
+} from '@jarvis/shared';
 import { chatSocketUrl } from '@/api/chat';
-import { keyOf, selectTarget, useEdithStore } from '../../edith/edith-store';
+import { keyOf, selectFridayTarget, useEdithStore } from '../../edith/edith-store';
+import { useFridayStore } from '../friday-store';
 import { useChatStore } from './chat-store';
 
 /**
@@ -38,6 +46,11 @@ function connect() {
     if (m.t === 'history') store.history(m.conversation, m.events, m.busy);
     else if (m.t === 'event') store.event(m.conversation, m.event);
     else if (m.t === 'busy') store.setBusy(m.conversation, m.busy);
+    else if (m.t === 'changes') {
+      store.setChanges(m.conversation, m.files);
+      // The agent (or a Keep / Undo) wrote files: open tabs take the new text.
+      void useFridayStore.getState().checkDisk();
+    }
   };
   ws.onclose = () => {
     if (socket !== ws) return;
@@ -69,14 +82,30 @@ export function attach(conversation: string) {
   raw({ t: 'attach', conversation });
 }
 
-export function sendMessage(conversation: string, target: ChatTarget, model: string, text: string) {
+export function sendMessage(
+  conversation: string,
+  target: ChatTarget,
+  o: {
+    agent: ChatAgentId;
+    model: string;
+    text: string;
+    attachments: ChatAttachment[];
+    allowCommands: boolean;
+  },
+) {
   attach(conversation);
   useChatStore.getState().setBusy(conversation, true);
-  raw({ t: 'send', conversation, target, model, text });
+  raw({ t: 'send', conversation, target, ...o });
 }
 
-export function answerPermission(conversation: string, id: string, allow: boolean, always = false) {
-  raw({ t: 'permission', conversation, id, allow, always });
+/** Keeps or undoes one change (`hunk`), a whole file (`hunk` null) or everything (`path` null). */
+export function resolveChange(
+  conversation: string,
+  action: ChatChangeAction,
+  path: string | null,
+  hunk: string | null,
+) {
+  raw({ t: 'change', conversation, action, path, hunk });
 }
 
 export function stopTurn(conversation: string) {
@@ -91,7 +120,7 @@ export function closeConversation(conversation: string) {
 
 /** Starts a new conversation for the current repository (the old one is ended). */
 export function newConversation() {
-  const key = keyOf(selectTarget(useEdithStore.getState()));
+  const key = keyOf(selectFridayTarget(useEdithStore.getState()));
   if (!key) return;
   const old = useChatStore.getState().conversationByTarget[key];
   if (old) closeConversation(old);

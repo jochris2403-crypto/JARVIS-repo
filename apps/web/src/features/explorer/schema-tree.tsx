@@ -1,3 +1,5 @@
+import { getEngine } from '@jarvis/shared';
+import { useActiveEngine } from '@/hooks/use-module-nav';
 import type { DatabaseSchema } from '@jarvis/shared';
 import {
   ArrowDownLeft,
@@ -39,6 +41,8 @@ import { RowActionsButton, TreeContextMenu, type MenuTarget } from './object-act
 import { objectActions } from './use-object-actions';
 import {
   buildTree,
+  kindLabelsFor,
+  ROUTINE_KINDS,
   flattenVisible,
   isExpandable,
   OBJECT_KINDS,
@@ -171,9 +175,17 @@ export function SchemaTree({
   const setOpenStored = useExplorerStore((s) => s.setOpen);
 
   const kinds = useMemo(() => new Set(filter.kinds), [filter.kinds]);
+  const engine = getEngine(useActiveEngine());
   const { root, revealed } = useMemo(
-    () => buildTree(schema, { query: filter.query, kinds, searchColumns: filter.searchColumns }),
-    [schema, filter.query, filter.searchColumns, kinds],
+    () =>
+      buildTree(schema, {
+        query: filter.query,
+        kinds,
+        searchColumns: filter.searchColumns,
+        labels: kindLabelsFor(engine),
+        hideEmpty: engine.routines ? undefined : ROUTINE_KINDS,
+      }),
+    [schema, filter.query, filter.searchColumns, kinds, engine],
   );
   const query = filter.query.trim();
   const searching = query !== '';

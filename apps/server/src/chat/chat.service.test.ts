@@ -3,103 +3,22 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import type { ChatEvent, ChatServerMessage } from '@jarvis/shared';
-import { AppError } from '../errors/app-error.js';
+import type { ChatChange, ChatEvent, ChatServerMessage } from '@jarvis/shared';
 import { silentLogger } from '../lib/logger.js';
-import { SecretBox } from '../security/secret-box.js';
-import { isolateGit, seededRepo } from '../test/git-fixture.js';
+import { git, isolateGit, seededRepo } from '../test/git-fixture.js';
 import { createTestApp, type TestApp } from '../test/test-app.js';
 import { createUpgradeRouter } from '../terminal/terminal-socket.js';
+import { ChangeTracker, hunksOf, keepHunk, undoHunk } from './change-tracker.js';
 import { attachChatSocket } from './chat-socket.js';
-import { ChatService, promptFor, type AgentOptions, type AgentSdk } from './chat.service.js';
+import { buildPrompt, ChatService, promptFor, type Conversation } from './chat.service.js';
+import { AgentLocator } from './cli-agents.js';
 
-const KEY = 'sk-ant-api03-test-key-0123456789abcd';
-const verdicts: unknown[] = [];
+const FAKE = fileURLToPath(new URL('../test/fake-agent-cli.mjs', import.meta.url));
 const ORIGIN = 'http://localhost:5173';
-
-/** A pretend agent: answers each prompt, asking to edit README.md first. */
-function fakeSdk(seen: AgentOptions[], apiKeySource = 'ANTHROPIC_API_KEY'): AgentSdk {
-  return {
-    query({ prompt, options }) {
-      seen.push(options);
-      let closed = false;
-      async function* run() {
-        yield {
-          type: 'system',
-          subtype: 'init',
-          apiKeySource,
-          model: options.model,
-          cwd: options.cwd,
-        };
-        let turn = 0;
-        for await (const m of prompt) {
-          if (closed) return;
-          turn++;
-          const text = m.message.content;
-          yield {
-            type: 'stream_event',
-            parent_tool_use_id: null,
-            event: { type: 'message_start', message: { id: `msg${turn}` } },
-          };
-          for (const part of ['You said: ', text]) {
-            yield {
-              type: 'stream_event',
-              parent_tool_use_id: null,
-              event: {
-                type: 'content_block_delta',
-                index: 0,
-                delta: { type: 'text_delta', text: part },
-              },
-            };
-          }
-          const input = {
-            file_path: path.join(options.cwd, 'README.md'),
-            old_string: 'line 2',
-            new_string: 'line two',
-          };
-          yield {
-            type: 'assistant',
-            parent_tool_use_id: null,
-            message: { content: [{ type: 'tool_use', id: `tool${turn}`, name: 'Edit', input }] },
-          };
-          const verdict = await options.canUseTool('Edit', input, {
-            signal: new AbortController().signal,
-            suggestions: [{ type: 'addRules', destination: 'localSettings' }],
-            title: 'Claude wants to edit README.md',
-          });
-          verdicts.push(verdict);
-          yield {
-            type: 'user',
-            parent_tool_use_id: null,
-            message: {
-              content: [
-                {
-                  type: 'tool_result',
-                  tool_use_id: `tool${turn}`,
-                  is_error: verdict.behavior === 'deny',
-                  content: verdict.behavior,
-                },
-              ],
-            },
-          };
-          yield { type: 'result', subtype: 'success', total_cost_usd: 0.01 * turn };
-        }
-      }
-      const it = run();
-      return {
-        [Symbol.asyncIterator]: () => it,
-        interrupt: async () => undefined,
-        setModel: async () => {},
-        close: () => {
-          closed = true;
-        },
-      };
-    },
-  };
-}
 
 let restore: () => void;
 beforeAll(() => {
@@ -107,203 +26,357 @@ beforeAll(() => {
 });
 afterAll(() => restore());
 
-let ctx: TestApp;
-let dataDir: string;
-let repoDir: string;
-let repoId: string;
-let seen: AgentOptions[];
-let chat: ChatService;
-let verified: string[];
+const tmp = (prefix: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 
-function service(o: { env?: NodeJS.ProcessEnv; apiKeySource?: string } = {}) {
-  return new ChatService({
-    enabled: true,
-    dataDir,
-    secretBox: new SecretBox(Buffer.alloc(32, 7)),
-    git: ctx.services.gitService,
-    logger: silentLogger,
-    env: o.env ?? { HOME: '/home/tony', PATH: '/usr/bin' },
-    loadSdk: async () => fakeSdk(seen, o.apiKeySource),
-    verifyKey: async (key) => {
-      verified.push(key);
-      if (key.endsWith('bad')) throw new AppError('BAD_REQUEST', 'Anthropic refused this API key');
-    },
-  });
-}
-
-beforeEach(async () => {
-  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stark-chat-'));
-  ctx = createTestApp();
-  repoDir = seededRepo();
-  repoId = (await ctx.services.gitService.addRepo({ path: repoDir })).id;
-  seen = [];
-  verified = [];
-  chat = service();
-});
-afterEach(async () => {
-  chat.stop();
-  await ctx.cleanup();
-  fs.rmSync(repoDir, { recursive: true, force: true });
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
-
-async function until(check: () => boolean, ms = 2000) {
+async function until(check: () => boolean, ms = 8000) {
   const end = Date.now() + ms;
   while (!check()) {
     if (Date.now() > end) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 10));
   }
 }
 
-describe('chat account', () => {
-  it('connects a checked key, keeps it encrypted and never shows it', async () => {
-    const app = createTestApp({ chatService: chat });
-    try {
-      const before = await request(app.app).get('/api/chat').expect(200);
-      expect(before.body.account).toEqual({ connected: false, source: null, hint: null });
-      await request(app.app).put('/api/chat/account').send({ apiKey: 'not-a-key' }).expect(422);
-      await request(app.app)
-        .put('/api/chat/account')
-        .send({ apiKey: `${KEY}bad` })
-        .expect(400);
-      const ok = await request(app.app).put('/api/chat/account').send({ apiKey: KEY }).expect(200);
-      expect(ok.body.account).toEqual({ connected: true, source: 'saved', hint: '…abcd' });
-      expect(JSON.stringify(ok.body)).not.toContain(KEY);
-      const stored = fs.readFileSync(path.join(dataDir, 'anthropic-key.json'), 'utf8');
-      expect(stored).not.toContain(KEY);
-      if (process.platform !== 'win32') {
-        expect(fs.statSync(path.join(dataDir, 'anthropic-key.json')).mode & 0o777).toBe(0o600);
-      }
-      const off = await request(app.app).delete('/api/chat/account').expect(200);
-      expect(off.body.account.connected).toBe(false);
-    } finally {
-      await app.cleanup();
-    }
+describe('one change at a time', () => {
+  const before = 'one\ntwo\nthree\nfour\n';
+  const after = 'ONE\ntwo\nthree\nfour\nfive\n';
+
+  it('splits a file into separate changes, kept or undone one by one', async () => {
+    const hunks = await hunksOf(before, after);
+    expect(hunks).toHaveLength(2);
+    expect(hunks[0]).toMatchObject({ removed: ['one'], added: ['ONE'] });
+    expect(hunks[1]).toMatchObject({ oldLines: 0, removed: [], added: ['five'] });
+    // Keep the first: the original takes it over; only the second is left to review.
+    const kept = keepHunk(before, after, hunks[0]!);
+    expect(kept).toBe('ONE\ntwo\nthree\nfour\n');
+    expect(await hunksOf(kept, after)).toHaveLength(1);
+    // Undo the second: the file loses it, the first stays.
+    expect(undoHunk(before, after, hunks[1]!)).toBe('ONE\ntwo\nthree\nfour\n');
+    expect(undoHunk(before, after, hunks[0]!)).toBe('one\ntwo\nthree\nfour\nfive\n');
   });
 
-  it('falls back to the server ANTHROPIC_API_KEY, and is off without a service', async () => {
-    chat = service({ env: { ANTHROPIC_API_KEY: 'sk-ant-env-key-9999' } });
-    expect(chat.status().account).toEqual({ connected: true, source: 'env', hint: '…9999' });
-    const res = await request(ctx.app).get('/api/chat').expect(200);
-    expect(res.body).toMatchObject({ available: false });
-    await request(ctx.app).post('/api/chat/install').expect(403);
-  });
-
-  it('gives the agent only the key, in a config folder of its own', () => {
-    const host = {
-      HOME: '/home/tony',
-      PATH: '/usr/bin',
-      CLAUDE_CONFIG_DIR: '/home/tony/.claude',
-      CLAUDE_CODE_OAUTH_TOKEN: 'oauth',
-      ANTHROPIC_AUTH_TOKEN: 'bearer',
-      ANTHROPIC_API_KEY: 'sk-ant-someone-else',
-      JARVIS_AUTH_PASSWORD: 'secret',
-    };
-    const agent = service({ env: host }).agentEnv(KEY);
-    expect(agent.ANTHROPIC_API_KEY).toBe(KEY);
-    expect(agent.CLAUDE_CONFIG_DIR).toBe(path.join(dataDir, 'claude-agent', 'config'));
-    expect(agent.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
-    expect(agent.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
-    expect(agent.JARVIS_AUTH_PASSWORD).toBeUndefined();
-    expect(agent.HOME).toBe('/home/tony');
+  it('keeps line endings and a missing last newline exactly', async () => {
+    const b = 'a\r\nb\r\nc';
+    const a = 'a\r\nB\r\nc';
+    const [h] = await hunksOf(b, a);
+    expect(undoHunk(b, a, h!)).toBe(b);
+    expect(keepHunk(b, a, h!)).toBe(a);
   });
 });
 
-describe('chat prompt', () => {
-  it("adds the repository's CLAUDE.md as text", () => {
-    expect(promptFor(repoDir)).not.toContain('CLAUDE.md (project');
-    fs.writeFileSync(path.join(repoDir, 'CLAUDE.md'), 'Use tabs.');
-    expect(promptFor(repoDir)).toContain('Use tabs.');
+describe('the change tracker', () => {
+  let dirs: string[] = [];
+  const trashed: string[] = [];
+  afterEach(() => {
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+    dirs = [];
+    trashed.length = 0;
   });
-});
+  const tracker = (cwd: string) => {
+    const dir = tmp('stark-snap-');
+    dirs.push(dir);
+    return new ChangeTracker(cwd, { dir, trash: (f) => (trashed.push(f), fs.rmSync(f)) });
+  };
 
-describe('chat conversations', () => {
-  const conversation = '11111111-1111-4111-8111-111111111111';
-
-  it('refuses to chat before an account is connected', async () => {
-    await expect(
-      chat.send(conversation, { repoId, worktree: null }, 'claude-opus-5-5', 'hi'),
-    ).rejects.toThrow(/Connect your Anthropic account/);
-  });
-
-  it('streams a reply, asks before editing with a diff, and remembers the history', async () => {
-    await chat.connect(KEY);
-    const conv = await chat.send(
-      conversation,
-      { repoId, worktree: null },
-      'claude-opus-5-5',
-      'hello',
-    );
-    const live: ChatServerMessage[] = [];
-    conv.watch((m) => live.push(m));
-    await until(() => conv.events.some((e) => e.kind === 'permission'));
-    const ask = conv.events.find((e) => e.kind === 'permission') as Extract<
-      ChatEvent,
-      { kind: 'permission' }
-    >;
-    expect(ask.title).toBe('Claude wants to edit README.md');
-    expect(ask.canAlways).toBe(true);
-    expect(ask.diff?.newPath).toBe('README.md');
-    expect(ask.diff?.additions).toBeGreaterThan(0);
-    expect(seen[0]).toMatchObject({
-      cwd: repoDir,
-      model: 'claude-opus-5-5',
-      settingSources: [],
-      permissionMode: 'default',
-    });
-    expect(seen[0]!.systemPrompt.append).toContain('F.R.I.D.A.Y.');
-    expect(seen[0]!.env.ANTHROPIC_API_KEY).toBe(KEY);
-
-    conv.answer(ask.id, true, true);
-    await until(() => !conv.busy);
-    // "Allow for this chat" never writes the repository's settings files.
-    expect(verdicts.at(-1)).toMatchObject({
-      behavior: 'allow',
-      updatedPermissions: [{ type: 'addRules', destination: 'session' }],
-    });
-    const kinds = conv.events.map((e) => e.kind);
-    expect(kinds).toEqual([
-      'user',
-      'ready',
-      'text',
-      'tool',
-      'permission',
-      'permissionDone',
-      'toolResult',
-      'done',
+  it('in a repository: only what changed after begin, and the real index untouched', async () => {
+    const repo = seededRepo();
+    dirs.push(repo);
+    fs.writeFileSync(path.join(repo, 'mine.txt'), 'my own work\n');
+    git(repo, 'add', 'mine.txt');
+    const t = tracker(repo);
+    await t.begin();
+    const readme = path.join(repo, 'README.md');
+    const text = fs.readFileSync(readme, 'utf8');
+    fs.writeFileSync(readme, `${text.replace('line 2', 'LINE 2')}tail\n`);
+    fs.writeFileSync(path.join(repo, 'new.txt'), 'brand new\n');
+    await t.capture();
+    const changes = await t.changes();
+    expect(changes.map((c) => [c.path, c.status])).toEqual([
+      ['new.txt', 'added'],
+      ['README.md', 'modified'],
     ]);
-    // Deltas are stored merged.
-    expect(conv.events[2]).toEqual({ kind: 'text', id: 'msg1:0', delta: 'You said: hello' });
-    expect(conv.events.at(-1)).toEqual({ kind: 'done', costUsd: 0.01, error: null });
+    expect(changes[1]!.hunks).toHaveLength(2);
+    // The user's staging is as it was.
+    expect(git(repo, 'diff', '--cached', '--name-only').trim()).toBe('mine.txt');
 
-    // A second turn reuses the same agent; declining is reported to it.
-    await chat.send(conversation, { repoId, worktree: null }, 'claude-opus-5-5', 'again');
-    await until(() => conv.events.filter((e) => e.kind === 'permission').length === 2);
-    const second = conv.events.filter((e) => e.kind === 'permission')[1] as { id: string };
-    conv.answer(second.id, false, false);
-    await until(() => !conv.busy);
-    expect(seen).toHaveLength(1);
-    expect(conv.events.filter((e) => e.kind === 'toolResult').at(-1)).toMatchObject({ ok: false });
+    const [first, second] = changes[1]!.hunks;
+    await t.resolve('undo', 'README.md', first!.id);
+    expect(fs.readFileSync(readme, 'utf8')).toBe(`${text}tail\n`);
+    await t.resolve('keep', 'README.md', second!.id);
+    await t.resolve('undo', 'new.txt', null);
+    expect(trashed).toEqual([path.join(repo, 'new.txt')]);
+    expect(await t.changes()).toEqual([]);
+    // A change that is gone is refused, not guessed.
+    await expect(t.resolve('undo', 'README.md', first!.id)).rejects.toThrow(/no change/);
+    t.dispose();
   });
 
-  it('stops when the agent is not using the API key', async () => {
-    chat = service({ apiKeySource: 'none' });
-    await chat.connect(KEY);
-    const conv = await chat.send(
-      conversation,
-      { repoId, worktree: null },
-      'claude-opus-5-5',
-      'hello',
+  it('in a plain folder: its files and a repository inside it, nothing written to either', async () => {
+    const folder = tmp('stark-plain-');
+    dirs.push(folder);
+    fs.writeFileSync(path.join(folder, 'notes.txt'), 'note\n');
+    const inner = path.join(folder, 'apps', 'svc');
+    fs.mkdirSync(inner, { recursive: true });
+    git(inner, 'init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(inner, 'svc.txt'), 'svc\n');
+    git(inner, 'add', '.');
+    git(inner, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'init');
+    const t = tracker(folder);
+    await t.begin();
+    fs.writeFileSync(path.join(folder, 'notes.txt'), 'note\nmore\n');
+    fs.writeFileSync(path.join(inner, 'svc.txt'), 'SVC\n');
+    await t.capture();
+    const changes = await t.changes();
+    expect(changes.map((c) => c.path)).toEqual(['apps/svc/svc.txt', 'notes.txt']);
+    expect(fs.existsSync(path.join(folder, '.git'))).toBe(false);
+    expect(git(inner, 'diff', '--cached', '--name-only').trim()).toBe('');
+    await t.resolve('undo', null, null);
+    expect(fs.readFileSync(path.join(inner, 'svc.txt'), 'utf8')).toBe('svc\n');
+    expect(fs.readFileSync(path.join(folder, 'notes.txt'), 'utf8')).toBe('note\n');
+  });
+});
+
+describe('the prompt', () => {
+  it('adds the attached files and selections with absolute paths, the code itself', () => {
+    const cwd = '/work/app';
+    const { prompt, labels } = buildPrompt(
+      'Why is this slow?',
+      [
+        { kind: 'file', path: 'src/a.ts' },
+        {
+          kind: 'selection',
+          path: 'src/b.ts',
+          fromLine: 3,
+          toLine: 5,
+          text: 'x = `y`\n```z```',
+          language: 'ts',
+        },
+        { kind: 'file', path: 'c.txt', content: 'unsaved text' },
+      ],
+      cwd,
     );
-    await until(() => conv.events.some((e) => e.kind === 'error'));
-    expect(conv.events.find((e) => e.kind === 'error')).toMatchObject({
-      message: /did not use your API key/,
+    expect(prompt).toContain('File: /work/app/src/a.ts');
+    expect(prompt).toContain(
+      'Selection from /work/app/src/b.ts, lines 3-5:\n````ts\nx = `y`\n```z```\n````',
+    );
+    expect(prompt).toContain('unsaved changes in the editor');
+    expect(prompt).toContain('unsaved text');
+    expect(labels).toEqual(['src/a.ts', 'src/b.ts:3-5', 'c.txt']);
+    expect(() => buildPrompt('x', [{ kind: 'file', path: '../etc/passwd' }], cwd)).toThrow(
+      /not a file in this folder/,
+    );
+  });
+
+  it("adds the repository's CLAUDE.md as text", () => {
+    const dir = tmp('stark-md-');
+    fs.writeFileSync(path.join(dir, 'CLAUDE.md'), 'Use tabs.');
+    expect(promptFor(dir)).toContain('Use tabs.');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('finding the agent CLIs', () => {
+  it('reports install and sign-in, never the account; the API key stays out', async () => {
+    const env = {
+      PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
+      STARK_CHAT_CLAUDE_BIN: FAKE,
+      ANTHROPIC_API_KEY: 'sk-ant-x',
+    };
+    const locator = new AgentLocator({ env });
+    const claude = await locator.status('claude');
+    expect(claude).toMatchObject({
+      installed: true,
+      command: FAKE,
+      version: '9.9.9 (fake agent)',
+      signedIn: true,
+      authMethod: 'claude.ai',
     });
+    expect(JSON.stringify(claude)).not.toContain('never-shown');
+    expect(locator.env().ANTHROPIC_API_KEY).toBeUndefined();
+    const out = new AgentLocator({ env: { ...env, FAKE_AGENT_LOGGED_OUT: '1' } });
+    expect((await out.status('claude')).signedIn).toBe(false);
+    const none = new AgentLocator({ env: { PATH: '/nowhere', STARK_CHAT_COPILOT_BIN: '/nope' } });
+    expect((await none.status('copilot')).installed).toBe(false);
+  });
+});
+
+describe('a conversation with the agent', () => {
+  let ctx: TestApp;
+  let dataDir: string;
+  let repoDir: string;
+  let repoId: string;
+  let log: string;
+  let chat: ChatService;
+  const trashed: string[] = [];
+
+  beforeEach(async () => {
+    dataDir = tmp('stark-chat-');
+    log = path.join(dataDir, 'agent.log');
+    ctx = createTestApp();
+    repoDir = seededRepo();
+    repoId = (await ctx.services.gitService.addRepo({ path: repoDir })).id;
+    chat = new ChatService({
+      enabled: true,
+      dataDir,
+      git: ctx.services.gitService,
+      logger: silentLogger,
+      env: {
+        PATH: process.env.PATH,
+        HOME: os.homedir(),
+        STARK_CHAT_CLAUDE_BIN: FAKE,
+        STARK_CHAT_COPILOT_BIN: FAKE,
+        FAKE_AGENT_LOG: log,
+      },
+      trash: (f) => (trashed.push(f), fs.rmSync(f)),
+    });
+  });
+  afterEach(async () => {
+    chat.stop();
+    await ctx.cleanup();
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    trashed.length = 0;
+  });
+
+  const runs = () =>
+    fs
+      .readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as { args: string[] })
+      .filter((r) => r.args.includes('-p'));
+
+  function watch(conv: Conversation) {
+    const frames: ChatServerMessage[] = [];
+    conv.watch((m) => frames.push(m));
+    const events = () =>
+      frames.flatMap((f) => (f.t === 'event' ? [f.event] : f.t === 'history' ? f.events : []));
+    const changes = () =>
+      [...frames]
+        .reverse()
+        .find((f): f is Extract<ChatServerMessage, { t: 'changes' }> => f.t === 'changes')?.files ??
+      [];
+    return { frames, events, changes };
+  }
+
+  const send = (
+    id: string,
+    text: string,
+    extra: Partial<Parameters<ChatService['send']>[1]> = {},
+  ) =>
+    chat.send(id, {
+      target: { repoId, worktree: null },
+      agent: 'claude',
+      model: 'default',
+      text,
+      attachments: [],
+      allowCommands: false,
+      ...extra,
+    });
+
+  it('Claude Code: the prompt with its context goes in, edits come back for review', async () => {
+    const id = crypto.randomUUID();
+    const conv = await send(id, 'EDIT README.md\nRUN npm publish', {
+      attachments: [
+        { kind: 'selection', path: 'README.md', fromLine: 2, toLine: 2, text: 'line 2' },
+      ],
+    });
+    const w = watch(conv);
+    await until(() => w.events().some((e) => e.kind === 'done'));
+    await until(() => w.changes().length > 0);
+    const text = w
+      .events()
+      .filter((e) => e.kind === 'text')
+      .map((e) => (e as { delta: string }).delta)
+      .join('');
+    expect(text).toContain(`Selection from ${path.join(repoDir, 'README.md')}, line 2:`);
+    expect(w.events().find((e) => e.kind === 'user')).toMatchObject({
+      attachments: ['README.md:2'],
+    });
+    // The command it was not allowed to run.
+    expect(w.events().find((e) => e.kind === 'denied')).toMatchObject({
+      tools: [{ name: 'Bash', detail: 'npm publish' }],
+    });
+    // On a claude.ai subscription the CLI's cost is not shown.
+    expect(w.events().find((e) => e.kind === 'done')).toMatchObject({ costUsd: null, error: null });
+    const [file] = w.changes() as ChatChange[];
+    expect(file).toMatchObject({
+      path: 'README.md',
+      status: 'modified',
+      absPath: path.join(repoDir, 'README.md'),
+    });
+    expect(file!.hunks).toHaveLength(2);
+
+    const [args] = runs().map((r) => r.args);
+    expect(args).toEqual(
+      expect.arrayContaining([
+        '--permission-mode',
+        'acceptEdits',
+        '--setting-sources',
+        'user',
+        '--strict-mcp-config',
+      ]),
+    );
+    expect(args).not.toContain('--resume');
+    expect(args).not.toContain('--allowedTools');
+
+    // Undo the first change, keep the second.
+    await conv.resolve('undo', 'README.md', file!.hunks[0]!.id);
+    await conv.resolve('keep', 'README.md', w.changes()[0]!.hunks[0]!.id);
+    expect(w.changes()).toEqual([]);
+    expect(fs.readFileSync(path.join(repoDir, 'README.md'), 'utf8')).toMatch(
+      /added by the agent\n$/,
+    );
+
+    // Commands allowed: a new process, resuming the same session.
+    await send(id, 'CREATE made.txt', { allowCommands: true });
+    await until(() => w.events().filter((e) => e.kind === 'done').length === 2);
+    await until(() => w.changes().some((c) => c.path === 'made.txt'));
+    const second = runs().at(-1)!.args;
+    expect(second).toEqual(
+      expect.arrayContaining(['--resume', 'fake-session-1', '--allowedTools', 'Bash']),
+    );
+    await conv.resolve('undo', null, null);
+    expect(trashed).toEqual([path.join(repoDir, 'made.txt')]);
+  });
+
+  it('stops a turn when asked', async () => {
+    const id = crypto.randomUUID();
+    const conv = await send(id, 'SLOW');
+    const w = watch(conv);
+    await until(() => w.events().some((e) => e.kind === 'text'));
+    conv.stopTurn();
+    await until(() => w.events().some((e) => e.kind === 'done'));
+    expect(w.events().find((e) => e.kind === 'done')).toMatchObject({ error: 'Interrupted' });
     expect(conv.busy).toBe(false);
   });
 
-  it('runs over the socket: send, history on attach, permission answers', async () => {
-    await chat.connect(KEY);
+  it('Copilot CLI: one run per turn, with the earlier turns and write permission only', async () => {
+    const id = crypto.randomUUID();
+    const conv = await send(id, 'first question', { agent: 'copilot' });
+    const w = watch(conv);
+    await until(() => w.events().some((e) => e.kind === 'done'));
+    await send(id, 'EDIT README.md', { agent: 'copilot' });
+    await until(() => w.events().filter((e) => e.kind === 'done').length === 2);
+    await until(() => w.changes().length === 1);
+    const [one, two] = runs();
+    expect(one!.args).toEqual(
+      expect.arrayContaining(['-s', '--no-ask-user', '--allow-tool=write']),
+    );
+    expect(one!.args).not.toContain('--allow-all-tools');
+    expect(two!.args[two!.args.indexOf('-p') + 1]).toContain('User: first question');
+  });
+
+  it('runs over the socket: send, the review, keep and undo, and the status route', async () => {
+    const app = createTestApp({ chatService: chat });
+    const status = await request(app.app).get('/api/chat').expect(200);
+    expect(
+      status.body.agents.map((a: { id: string; installed: boolean }) => [a.id, a.installed]),
+    ).toEqual([
+      ['claude', true],
+      ['copilot', true],
+    ]);
+    await app.cleanup();
+
     const server = http.createServer(ctx.app);
     attachChatSocket(createUpgradeRouter(server), chat, {
       allowedOrigins: [ORIGIN],
@@ -311,41 +384,61 @@ describe('chat conversations', () => {
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const { port } = server.address() as AddressInfo;
-    const url = `ws://localhost:${port}/api/chat/socket`;
+    const conversation = crypto.randomUUID();
     try {
-      const ws = new WebSocket(url, { origin: ORIGIN });
+      const ws = new WebSocket(`ws://localhost:${port}/api/chat/socket`, { origin: ORIGIN });
       const frames: ChatServerMessage[] = [];
       ws.on('message', (raw) => frames.push(JSON.parse(String(raw)) as ChatServerMessage));
       await new Promise((r) => ws.on('open', r));
-      ws.send(JSON.stringify({ t: 'attach', conversation }));
-      await until(() => frames.some((f) => f.t === 'history'));
       ws.send(
         JSON.stringify({
           t: 'send',
           conversation,
           target: { repoId, worktree: null },
-          model: 'claude-opus-5-5',
-          text: 'hello',
+          agent: 'claude',
+          model: 'default',
+          text: 'EDIT README.md',
+          attachments: [{ kind: 'file', path: 'README.md' }],
         }),
       );
-      await until(() => frames.some((f) => f.t === 'event' && f.event.kind === 'permission'));
-      const ask = frames.find((f) => f.t === 'event' && f.event.kind === 'permission') as {
-        event: { id: string };
-      };
-      ws.send(JSON.stringify({ t: 'permission', conversation, id: ask.event.id, allow: true }));
-      await until(() => frames.some((f) => f.t === 'event' && f.event.kind === 'done'));
-
-      // A second browser tab sees the whole conversation.
-      const other = new WebSocket(url, { origin: ORIGIN });
-      const later: ChatServerMessage[] = [];
-      other.on('message', (raw) => later.push(JSON.parse(String(raw)) as ChatServerMessage));
-      await new Promise((r) => other.on('open', r));
-      other.send(JSON.stringify({ t: 'attach', conversation }));
-      await until(() => later.some((f) => f.t === 'history'));
-      const history = later.find((f) => f.t === 'history') as { events: ChatEvent[] };
-      expect(history.events.map((e) => e.kind)).toContain('done');
+      const latest = () =>
+        [...frames]
+          .reverse()
+          .find((f): f is Extract<ChatServerMessage, { t: 'changes' }> => f.t === 'changes');
+      await until(() => (latest()?.files.length ?? 0) > 0);
+      const hunk = latest()!.files[0]!.hunks[0]!;
+      ws.send(
+        JSON.stringify({
+          t: 'change',
+          conversation,
+          action: 'keep',
+          path: 'README.md',
+          hunk: hunk.id,
+        }),
+      );
+      await until(() => latest()!.files[0]?.hunks.length === 1);
+      ws.send(
+        JSON.stringify({
+          t: 'change',
+          conversation,
+          action: 'undo',
+          path: 'README.md',
+          hunk: hunk.id,
+        }),
+      );
+      await until(() =>
+        frames.some(
+          (f) =>
+            f.t === 'event' && f.event.kind === 'error' && /no longer there/.test(f.event.message),
+        ),
+      );
+      const events: ChatEvent[] = frames.flatMap((f) => (f.t === 'event' ? [f.event] : []));
+      expect(
+        events.some(
+          (e) => e.kind === 'text' && e.delta.includes(`File: ${path.join(repoDir, 'README.md')}`),
+        ),
+      ).toBe(true);
       ws.close();
-      other.close();
     } finally {
       await new Promise((r) => server.close(r));
     }

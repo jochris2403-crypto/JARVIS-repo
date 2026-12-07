@@ -5,7 +5,7 @@ import { fetchFile, resolveConflict } from '@/api/git';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { cn } from '@/lib/utils';
-import { selectTarget, useActiveStatus, useEdithStore } from '../edith/edith-store';
+import { selectFridayTarget, useActiveStatus, useEdithStore } from '../edith/edith-store';
 import { CONFLICT_LABEL } from '../edith/model';
 import { findConflicts } from './conflict-markers';
 import { conflictsOf } from './editor/conflicts';
@@ -41,7 +41,7 @@ export function ConflictsPanel({
 
   // Count markers: from the open buffer when there is one, else from disk.
   useEffect(() => {
-    const target = selectTarget(useEdithStore.getState());
+    const target = selectFridayTarget(useEdithStore.getState());
     if (!target || !paths) return;
     let cancelled = false;
     void Promise.all(

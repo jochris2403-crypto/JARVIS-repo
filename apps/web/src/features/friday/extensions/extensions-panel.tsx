@@ -26,6 +26,7 @@ import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { CopilotAccount } from '../copilot/copilot-account';
+import { ZohoExtensionItem } from '../../zoho/zoho-setup';
 import { shortcutHint } from '../shortcuts';
 import { settingsOf, useExtensionsStore } from './extensions-store';
 import {
@@ -105,6 +106,8 @@ export function ExtensionsPanel() {
         </div>
       </div>
       <ul className="min-h-0 flex-1 overflow-auto" aria-label="Extensions">
+        {(filter === 'all' || filter === 'enabled') &&
+          (!q || 'zoho services java tomcat deployment'.includes(q)) && <ZohoExtensionItem />}
         {visible.map((ext) => (
           <ExtensionItem
             key={ext.id}

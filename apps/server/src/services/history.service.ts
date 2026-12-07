@@ -37,12 +37,13 @@ export class HistoryService {
   ) {}
 
   record(entry: HistoryRecord): HistoryEntry {
-    if (!this.connections.list().some((c) => c.id === entry.connectionId)) {
-      throw AppError.notFound('Connection not found');
-    }
-    // Visual-mode state only; an SQL entry never carries one.
+    const connection = this.connections.list().find((c) => c.id === entry.connectionId);
+    if (!connection) throw AppError.notFound('Connection not found');
+    // Visual-mode state only; an SQL entry never carries one. The engine comes from the
+    // connection, not the client, so a query is never reopened as another engine's.
     return this.store.append({
       ...entry,
+      engine: connection.engine,
       sql: redactSecrets(entry.sql),
       builder: entry.mode === 'visual' ? entry.builder : null,
     });

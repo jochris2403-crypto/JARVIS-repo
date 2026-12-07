@@ -1,6 +1,7 @@
 import {
   QUERY_MAX_CTES,
   QUERY_MAX_UNION_PARTS,
+  featureRequirement,
   serverSupports,
   type DatabaseSchema,
 } from '@jarvis/shared';
@@ -8,8 +9,8 @@ import { ArrowLeft, ChevronRight, Link2, Plus, SquarePen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
-import { useConnectionStore } from '@/stores/connection-store';
 import { ComputedRow } from './computed-editor';
+import { useQueryDialect } from './engine';
 import {
   ADVANCED_OPERATOR_LABEL,
   COMPUTED_KIND_LABEL,
@@ -59,13 +60,13 @@ export function AdvancedSection({
 }) {
   const { state, update, kind } = useBuilderScope();
   const { open } = useScopeNavigation();
-  const serverVersion = useConnectionStore(
-    (s) => s.profiles.find((p) => p.id === s.activeId)?.serverVersion ?? null,
-  );
+  const { engine, serverVersion: reported } = useQueryDialect();
+  // MySQL reports a bare number (8.0.45); PostgreSQL's version already names it.
+  const serverVersion = engine === 'mysql' && reported ? `MySQL ${reported}` : reported;
   const main = kind === 'main';
   const usesWindows = state.computed.some((c) => c.expr.kind === 'window');
   const lacks = (used: boolean, feature: 'window' | 'cte') =>
-    used && serverSupports(serverVersion, feature) === false;
+    used && serverSupports(reported, feature, engine) === false;
 
   const summary = [
     state.computed.length > 0 && `${state.computed.length} computed`,
@@ -113,7 +114,7 @@ export function AdvancedSection({
         )}
         {lacks(usesWindows, 'window') && (
           <Hint tone="warning">
-            This server runs MySQL {serverVersion}; window functions need MySQL 8.0 or later.
+            This server runs {serverVersion}; window functions need {featureRequirement(engine)}.
           </Hint>
         )}
       </div>
@@ -166,7 +167,7 @@ export function AdvancedSection({
           </Hint>
           {lacks(state.ctes.length > 0, 'cte') && (
             <Hint tone="warning">
-              This server runs MySQL {serverVersion}; WITH queries need MySQL 8.0 or later.
+              This server runs {serverVersion}; WITH queries need {featureRequirement(engine)}.
             </Hint>
           )}
         </div>

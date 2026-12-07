@@ -51,17 +51,48 @@ export const gitInfoSchema = z.object({
 });
 export type GitInfo = z.infer<typeof gitInfoSchema>;
 
+/** Folders inside one folder on the server, for picking a path without typing it. */
+export const gitBrowseQuerySchema = z.object({
+  /** An absolute folder; the server's home when left out. */
+  path: z
+    .string()
+    .max(4096)
+    .refine((v) => !v.includes('\0'), 'Invalid path')
+    .optional(),
+  /** Also list folders whose name starts with a dot. */
+  hidden: z.enum(['0', '1']).optional(),
+});
+export const gitBrowseResultSchema = z.object({
+  path: z.string(),
+  /** null at the root. */
+  parent: z.string().nullable(),
+  home: z.string(),
+  /** Whether this folder is a Git repository itself. */
+  git: z.boolean(),
+  /** The folder could not be read (permissions, e.g. macOS privacy): no entries. */
+  unreadable: z.boolean(),
+  /** More folders than listed. */
+  truncated: z.boolean(),
+  entries: z.array(z.object({ name: z.string(), path: z.string(), git: z.boolean() })),
+});
+export type GitBrowseResult = z.infer<typeof gitBrowseResultSchema>;
+
 // ── Repositories ────────────────────────────────────────────────────────────
 
 export const gitRepoSchema = z.object({
   id: z.uuid(),
   name: z.string(),
-  /** Absolute path of the working tree's top level. */
+  /** Absolute path of the working tree's top level (or of a plain folder). */
   path: z.string(),
   addedAt: z.string(),
   lastOpenedAt: z.string().nullable(),
-  /** False when the folder is gone or is no longer a Git repository. */
+  /** False when the folder is gone. */
   available: z.boolean(),
+  /**
+   * Whether the folder is a Git repository. A plain folder (no `.git`) still opens in
+   * F.R.I.D.A.Y. for editing; E.D.I.T.H. says Git is not initialised there.
+   */
+  git: z.boolean(),
 });
 export type GitRepo = z.infer<typeof gitRepoSchema>;
 
@@ -76,8 +107,10 @@ const absolutePathSchema = z
 export const gitRepoAddInputSchema = z.strictObject({
   path: absolutePathSchema,
   name: repoNameSchema.optional(),
-  /** Create the folder and run `git init` when it is not a repository yet. */
+  /** Create the folder and run `git init` when it is not a repository yet (E.D.I.T.H. only). */
   init: z.boolean().default(false),
+  /** Create the folder when it does not exist, without `git init` (F.R.I.D.A.Y.'s "New folder"). */
+  create: z.boolean().default(false),
 });
 export type GitRepoAddInput = z.input<typeof gitRepoAddInputSchema>;
 
@@ -206,15 +239,21 @@ export const gitDiffSchema = z.object({
 export type GitDiff = z.infer<typeof gitDiffSchema>;
 
 export const gitDiffQuerySchema = z.object({
-  /** `unstaged` (worktree vs index), `staged` (index vs HEAD), or a commit vs its parent. */
-  source: z.enum(['unstaged', 'staged', 'commit', 'range']),
+  /**
+   * `unstaged` (worktree vs index), `staged` (index vs HEAD), `worktree` (all uncommitted
+   * changes: worktree vs HEAD), `commit` (a commit vs its parent) or `range` (`from` vs `to`).
+   */
+  source: z.enum(['unstaged', 'staged', 'worktree', 'commit', 'range']),
   path: gitPathSchema.optional(),
   commit: gitRevSchema.optional(),
   from: gitRevSchema.optional(),
   to: gitRevSchema.optional(),
   /** Ignore whitespace changes. */
   ignoreWhitespace: z.enum(['0', '1']).optional(),
-  context: z.coerce.number().int().min(0).max(100).optional(),
+  /** Lines of context around each change; a large number shows whole files. */
+  context: z.coerce.number().int().min(0).max(1_000_000).optional(),
+  /** For `range`: compare `to` with where it split from `from` (`from...to`), as a pull request does. */
+  mergeBase: z.enum(['0', '1']).optional(),
 });
 export type GitDiffQuery = z.infer<typeof gitDiffQuerySchema>;
 

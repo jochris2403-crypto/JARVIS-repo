@@ -15,9 +15,12 @@ import {
   Workflow,
   Zap,
   type LucideIcon,
+  ArrowDown,
+  ArrowUp,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { schemaObjectPath } from '@/app/paths';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -54,6 +57,54 @@ const KIND_ICONS: Record<SchemaObjectKind, LucideIcon> = {
 
 const KINDS: readonly SchemaObjectKind[] = ['table', 'view', 'procedure', 'function', 'trigger'];
 
+type SortKey = 'name' | 'kind' | 'rows' | 'size';
+
+function sortValue(row: ObjectRow, key: SortKey): string | number {
+  if (key === 'name') return row.name.toLowerCase();
+  if (key === 'kind') return KINDS.indexOf(row.kind);
+  if (key === 'rows') return row.rows ?? -1;
+  return row.size ?? -1;
+}
+
+/** A column header that sorts the list; numbers sort largest first on the first click. */
+function SortHeader({
+  label,
+  sortKey,
+  sort,
+  onSort,
+  numeric,
+  className,
+}: {
+  label: string;
+  sortKey: SortKey;
+  sort: { key: SortKey; descending: boolean };
+  onSort: (key: SortKey) => void;
+  numeric?: boolean;
+  className?: string;
+}) {
+  const active = sort.key === sortKey;
+  const Arrow = sort.descending ? ArrowDown : ArrowUp;
+  return (
+    <th
+      scope="col"
+      aria-sort={active ? (sort.descending ? 'descending' : 'ascending') : 'none'}
+      className={cn('px-3 py-1.5 font-medium', numeric && 'text-right', className)}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={cn(
+          'inline-flex items-center gap-1 tracking-wide uppercase hover:text-fg',
+          active && 'text-fg',
+        )}
+      >
+        {label}
+        {active && <Arrow className="size-3" />}
+      </button>
+    </th>
+  );
+}
+
 type DialogState =
   | { kind: 'change'; title: string; operation: ManageOperation }
   | { kind: 'createView' }
@@ -63,12 +114,16 @@ type DialogState =
   | { kind: 'copyTable'; name: string }
   | { kind: 'definition'; object: { kind: SchemaObjectKind; name: string } };
 
-/** Every object in the active database, searchable and filterable, with its actions. */
+/** Every object in the active database (schema), searchable, filterable and sortable, with its actions. */
 export function ObjectsPanel({ schema, readOnly }: { schema: DatabaseSchema; readOnly: boolean }) {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState<SchemaObjectKind | 'all'>('all');
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [sort, setSort] = useState<{ key: SortKey; descending: boolean }>({
+    key: 'name',
+    descending: false,
+  });
   const database = schema.database;
 
   const all = useMemo(() => objectRows(schema), [schema]);
@@ -79,14 +134,28 @@ export function ObjectsPanel({ schema, readOnly }: { schema: DatabaseSchema; rea
   }, [all]);
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return all.filter(
-      (r) =>
-        (kind === 'all' || r.kind === kind) &&
-        (!needle ||
-          r.name.toLowerCase().includes(needle) ||
-          r.extra.toLowerCase().includes(needle)),
-    );
-  }, [all, kind, search]);
+    const direction = sort.descending ? -1 : 1;
+    return all
+      .filter(
+        (r) =>
+          (kind === 'all' || r.kind === kind) &&
+          (!needle ||
+            r.name.toLowerCase().includes(needle) ||
+            r.extra.toLowerCase().includes(needle)),
+      )
+      .sort((a, b) => {
+        const x = sortValue(a, sort.key);
+        const y = sortValue(b, sort.key);
+        if (x < y) return -direction;
+        if (x > y) return direction;
+        return a.name.localeCompare(b.name);
+      });
+  }, [all, kind, search, sort]);
+  const toggleSort = (key: SortKey) =>
+    setSort((s) => ({
+      key,
+      descending: s.key === key ? !s.descending : key === 'rows' || key === 'size',
+    }));
 
   const close = () => setDialog(null);
   const change = (title: string, operation: ManageOperation) =>
@@ -177,24 +246,28 @@ export function ObjectsPanel({ schema, readOnly }: { schema: DatabaseSchema; rea
               : 'No objects match the search and filter.'}
           </p>
         ) : (
-          <table aria-label="Database objects" className="w-full text-left text-xs">
+          <table aria-label="Objects" className="w-full text-left text-xs">
             <thead className="sticky top-0 z-10 bg-surface">
               <tr className="border-b border-border text-2xs tracking-wide text-fg-subtle uppercase">
-                <th scope="col" className="px-3 py-1.5 pl-4 font-medium">
-                  Name
-                </th>
-                <th scope="col" className="px-3 py-1.5 font-medium">
-                  Kind
-                </th>
+                <SortHeader
+                  label="Name"
+                  sortKey="name"
+                  sort={sort}
+                  onSort={toggleSort}
+                  className="pl-4"
+                />
+                <SortHeader label="Kind" sortKey="kind" sort={sort} onSort={toggleSort} />
                 <th scope="col" className="px-3 py-1.5 font-medium">
                   Details
                 </th>
-                <th scope="col" className="px-3 py-1.5 text-right font-medium">
-                  Rows (est.)
-                </th>
-                <th scope="col" className="px-3 py-1.5 text-right font-medium">
-                  Size
-                </th>
+                <SortHeader
+                  label="Rows (est.)"
+                  sortKey="rows"
+                  sort={sort}
+                  onSort={toggleSort}
+                  numeric
+                />
+                <SortHeader label="Size" sortKey="size" sort={sort} onSort={toggleSort} numeric />
                 <th scope="col" className="w-10 px-3 py-1.5">
                   <span className="sr-only">Actions</span>
                 </th>
@@ -206,10 +279,16 @@ export function ObjectsPanel({ schema, readOnly }: { schema: DatabaseSchema; rea
                 return (
                   <tr key={`${row.kind}:${row.name}`} className="hover:bg-surface-hover">
                     <th scope="row" className="max-w-64 px-3 py-1.5 pl-4 font-normal">
-                      <span className="flex items-center gap-2 font-mono text-fg">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void navigate(schemaObjectPath({ kind: row.kind, name: row.name }))
+                        }
+                        className="flex max-w-full items-center gap-2 font-mono text-fg hover:text-accent hover:underline"
+                      >
                         <Icon className="size-3.5 shrink-0 text-fg-subtle" />
                         <span className="truncate">{row.name}</span>
-                      </span>
+                      </button>
                     </th>
                     <td className="px-3 py-1.5">
                       <Badge tone={row.kind === 'table' ? 'neutral' : 'accent'}>
@@ -326,7 +405,7 @@ function RowActions({
         {kind === 'table' && (
           <>
             <DropdownMenuItem onSelect={() => onNavigate(structurePaths.open(name))}>
-              <Table2 /> Open structure
+              <Table2 /> Open
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={definition}>
               <FileCode2 /> Show CREATE TABLE

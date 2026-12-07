@@ -2,7 +2,7 @@ import { MODULES, type ModuleId } from '@jarvis/shared';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-import { DEFAULT_THEME, isThemeId, type ThemeId } from '@/lib/themes';
+import { DEFAULT_THEME, isThemeId, migrateThemeId, type ThemeId } from '@/lib/themes';
 
 export type ThemePreference = ThemeId;
 /** Interface scale options. 1 is the original design size; the default is denser. */
@@ -18,13 +18,16 @@ export function normalizeUiScale(value: unknown): UiScale {
   );
 }
 
-export type SidebarSectionId = 'connections' | 'explorer' | 'saved' | 'recent' | 'repositories';
+export type SidebarSectionId =
+  'connections' | 'explorer' | 'saved' | 'recent' | 'repositories' | 'redis' | 'collections';
 
 interface UiState {
   theme: ThemePreference;
   reducedMotion: boolean;
   /** Multiplier applied to every size in the interface. */
   uiScale: UiScale;
+  /** Stark names (F.R.I.D.A.Y., Schematics, Suit-Up…) or plain ones (Code, Schema, Changes…). */
+  starkTheme: boolean;
   sidebarCollapsed: boolean;
   /** Expanded state of each collapsible sidebar section. */
   sidebarSections: Record<SidebarSectionId, boolean>;
@@ -32,14 +35,20 @@ interface UiState {
   lastModule: ModuleId;
   /** Transient — not persisted. */
   commandPaletteOpen: boolean;
+  /** The Settings dialog (not remembered). */
+  settingsOpen: boolean;
+  /** A theme to show in the Settings preview when it opens (not applied until Save). */
+  settingsThemeDraft: ThemePreference | null;
 
   setTheme: (theme: ThemePreference) => void;
   setReducedMotion: (value: boolean) => void;
   setUiScale: (scale: UiScale) => void;
+  setStarkTheme: (value: boolean) => void;
   toggleSidebar: () => void;
   setSidebarCollapsed: (value: boolean) => void;
   toggleSidebarSection: (id: SidebarSectionId) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean, themeDraft?: ThemePreference) => void;
   setLastModule: (id: ModuleId) => void;
 }
 
@@ -49,6 +58,8 @@ export const DEFAULT_SIDEBAR_SECTIONS: Record<SidebarSectionId, boolean> = {
   saved: false,
   recent: false,
   repositories: true,
+  redis: true,
+  collections: true,
 };
 
 export const useUiStore = create<UiState>()(
@@ -57,32 +68,40 @@ export const useUiStore = create<UiState>()(
       theme: DEFAULT_THEME,
       reducedMotion: false,
       uiScale: DEFAULT_UI_SCALE,
+      starkTheme: true,
       sidebarCollapsed: false,
       sidebarSections: DEFAULT_SIDEBAR_SECTIONS,
-      lastModule: 'jarvis',
+      lastModule: 'friday',
       commandPaletteOpen: false,
+      settingsOpen: false,
+      settingsThemeDraft: null,
 
       setTheme: (theme) => set({ theme }),
       setReducedMotion: (reducedMotion) => set({ reducedMotion }),
       setUiScale: (uiScale) => set({ uiScale }),
+      setStarkTheme: (starkTheme) => set({ starkTheme }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebarSection: (id) =>
         set((s) => ({ sidebarSections: { ...s.sidebarSections, [id]: !s.sidebarSections[id] } })),
       setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+      setSettingsOpen: (settingsOpen, themeDraft) =>
+        set({ settingsOpen, settingsThemeDraft: settingsOpen ? (themeDraft ?? null) : null }),
       setLastModule: (lastModule) => set({ lastModule }),
     }),
     {
       name: 'jarvis.ui',
-      version: 3,
+      version: 4,
       // v2 made the interface denser: saved scales from v1 are replaced by the new default.
       // v3 widened the scale range and added themes: unknown saved values are snapped/reset.
+      // v4 renamed the palette themes: old ids are translated.
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<UiState>;
+        const theme = migrateThemeId(state.theme);
         return {
           ...state,
           uiScale: version < 2 ? DEFAULT_UI_SCALE : normalizeUiScale(state.uiScale),
-          theme: isThemeId(state.theme) ? state.theme : DEFAULT_THEME,
+          theme: isThemeId(theme) ? theme : DEFAULT_THEME,
         };
       },
       // Sections added later (e.g. Repositories) take their default instead of being undefined.
@@ -94,7 +113,7 @@ export const useUiStore = create<UiState>()(
           sidebarSections: { ...DEFAULT_SIDEBAR_SECTIONS, ...saved.sidebarSections },
           lastModule: MODULES.some((m) => m.id === saved.lastModule)
             ? (saved.lastModule as ModuleId)
-            : 'jarvis',
+            : 'friday',
         };
       },
       storage: createJSONStorage(() => localStorage),
@@ -102,6 +121,7 @@ export const useUiStore = create<UiState>()(
         theme,
         reducedMotion,
         uiScale,
+        starkTheme,
         sidebarCollapsed,
         sidebarSections,
         lastModule,
@@ -109,6 +129,7 @@ export const useUiStore = create<UiState>()(
         theme,
         reducedMotion,
         uiScale,
+        starkTheme,
         sidebarCollapsed,
         sidebarSections,
         lastModule,

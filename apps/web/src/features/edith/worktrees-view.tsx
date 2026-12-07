@@ -18,6 +18,7 @@ import { shortSha } from './model';
 import { PromptDialog } from './prompt-dialog';
 import { ItemRow, Section } from './section';
 import { useGitQuery } from './use-git-query';
+import { ModuleName } from '@/components/names';
 
 /** Linked worktrees: several branches checked out side by side, each in its own folder. */
 export function WorktreesView() {
@@ -45,7 +46,7 @@ export function WorktreesView() {
         <p className="text-xs text-fg-muted">
           A worktree is another folder with a different branch checked out from the same repository
           — review a PR or hot-fix production without stashing what you are doing. Choose one to
-          make every E.D.I.T.H. view act on it.
+          make every <ModuleName id="edith" /> view act on it.
         </p>
         <Section
           title="Worktrees"

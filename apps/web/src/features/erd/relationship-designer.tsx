@@ -9,8 +9,18 @@ import {
   useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Crosshair, Expand, LayoutGrid, Maximize, Minimize, Network, Search } from 'lucide-react';
+import {
+  Crosshair,
+  Expand,
+  LayoutGrid,
+  List,
+  Maximize,
+  Minimize,
+  Network,
+  Search,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -34,9 +44,11 @@ import {
   type HighlightMode,
 } from './graph';
 import { layoutGraph } from './layout';
+import { relationshipsPath } from './paths';
 import { RelationshipEdge, type RelationshipEdgeType } from './relationship-edge';
 import { nodeSize } from './sizes';
 import { TableNode, type TableNodeType } from './table-node';
+import { WorkspaceName } from '@/components/names';
 
 const nodeTypes = { table: TableNode };
 const edgeTypes = { relationship: RelationshipEdge };
@@ -59,8 +71,8 @@ const HIGHLIGHT_LABEL: Record<HighlightMode, string> = {
 };
 
 /**
- * The Relationship Designer workspace: an interactive entity-relationship
- * diagram of the active database, built from its declared foreign keys.
+ * The whole-database view of the Holomap (`?view=diagram`): an
+ * interactive entity-relationship diagram built from the declared foreign keys.
  */
 export function RelationshipDesigner({ schema }: { schema: DatabaseSchema }) {
   return (
@@ -85,6 +97,7 @@ function Designer({ schema }: { schema: DatabaseSchema }) {
   const selected = useErdStore((s) => s.selected);
   const roles = useErdStore((s) => s.roles);
   const store = useErdStore.getState;
+  const navigate = useNavigate();
 
   // Selection and per-table overrides belong to one database.
   useEffect(() => {
@@ -266,7 +279,9 @@ function Designer({ schema }: { schema: DatabaseSchema }) {
       <header className="flex h-10 shrink-0 items-center gap-3 border-b border-border bg-surface px-3">
         <div className="flex items-center gap-2">
           <Network className="size-4 text-accent" />
-          <h1 className="text-sm font-semibold">Relationship Designer</h1>
+          <h1 className="text-sm font-semibold">
+            <WorkspaceName id="relationships" />
+          </h1>
           <Badge tone="accent" className="font-mono">
             {schema.database}
           </Badge>
@@ -277,6 +292,16 @@ function Designer({ schema }: { schema: DatabaseSchema }) {
           </span>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Tooltip content="Back to the list of tables, one table at a time">
+            <Button
+              size="sm"
+              onClick={() =>
+                void navigate(relationshipsPath(selected.length === 1 ? selected[0]! : null))
+              }
+            >
+              <List /> By table
+            </Button>
+          </Tooltip>
           <TableSearch
             tables={graph.tables.map((t) => t.name)}
             onPick={(table) => selectTables([table])}

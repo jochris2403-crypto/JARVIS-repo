@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Kbd } from '@/components/ui/kbd';
 import { errorMessage } from '@/lib/errors';
 import { cn } from '@/lib/utils';
-import { keyOf, selectTarget, useEdithStore } from '../edith/edith-store';
+import { keyOf, selectFridayTarget, useEdithStore } from '../edith/edith-store';
 import { CodeBadge } from '../edith/file-row';
 import { parseLocation, rankFiles } from './fuzzy';
 import { bufferId, editorStates, useActiveTabs, useFridayStore } from './friday-store';
@@ -178,7 +178,7 @@ const PREVIEW_LINES = 80;
 
 /** The selected file's text: the start of it, or the lines around `:line`. */
 function FilePreview({ path, line }: { path: string | null; line: number | undefined }) {
-  const key = useEdithStore((s) => keyOf(selectTarget(s)));
+  const key = useEdithStore((s) => keyOf(selectFridayTarget(s)));
   const [cache, setCache] = useState<Record<string, { text: string | null; note: string | null }>>(
     {},
   );
@@ -193,7 +193,7 @@ function FilePreview({ path, line }: { path: string | null; line: number | undef
 
   useEffect(() => {
     if (!need || !path) return;
-    const target = selectTarget(useEdithStore.getState());
+    const target = selectFridayTarget(useEdithStore.getState());
     if (!target) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {

@@ -22,6 +22,7 @@ function profile(readOnly: boolean) {
     ssl: { enabled: false, rejectUnauthorized: true },
     connectTimeoutMs: 10000,
     readOnly,
+    engine: 'mysql' as const,
     hasPassword: true,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -139,7 +140,7 @@ describe('typed SQL', () => {
     const sidebar = screen.getByRole('complementary', { name: 'Sidebar' });
     await user.click(await within(sidebar).findByRole('button', { name: 'Add orders to query' }));
     expect(await screen.findByLabelText('Query steps')).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Visual' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'Build' })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('refuses several statements before asking to confirm', async () => {

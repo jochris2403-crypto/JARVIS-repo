@@ -1,5 +1,5 @@
-import { GripVertical, type LucideIcon, Move, X } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { ChevronRight, GripVertical, type LucideIcon, Move, X } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -14,6 +14,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import {
   DOCK_ZONES,
+  PANEL_MIN,
   PANEL_ORDER,
   ZONE_SIZE,
   useDockStore,
@@ -114,52 +115,64 @@ function Zone({
 }) {
   const split = useDockStore((s) => s.split[zone]);
   const setSplit = useDockStore((s) => s.setSplit);
+  const collapsed = useDockStore((s) => s.collapsed);
   const ref = useRef<HTMLDivElement>(null);
   // Side by side below the editor; stacked on the left and right.
   const row = zone === 'bottom';
-  const [first, ...rest] = ids;
+  const open = ids.filter((id) => !collapsed.includes(id));
+  // Two open panels share the zone by a divider; three or more share it equally, each
+  // at least PANEL_MIN, and the zone scrolls when they do not fit.
+  const crowded = open.length >= 3;
+  const min = row ? { minWidth: PANEL_MIN.bottom } : { minHeight: PANEL_MIN[zone] };
   return (
     <div
       ref={ref}
       data-dock-zone={zone}
       className={cn(
-        'flex min-h-0 min-w-0 shrink-0 bg-surface',
-        row ? 'flex-row border-t border-border' : 'flex-col',
+        // Beside the editor a zone gives way in a narrow window, down to its minimum;
+        // the editor keeps its own 240px.
+        'flex min-h-0 bg-surface',
+        row ? 'min-w-0 shrink-0 flex-row border-t border-border' : 'shrink flex-col',
+        crowded &&
+          (row ? 'overflow-x-auto overflow-y-hidden' : 'overflow-x-hidden overflow-y-auto'),
         zone === 'left' && 'max-w-[calc(100%-260px)] border-r border-border',
         zone === 'right' && 'max-w-[calc(100%-260px)] border-l border-border',
       )}
-      style={style}
+      style={row ? style : { ...style, minWidth: ZONE_SIZE[zone].min }}
     >
-      {first && (
-        <PanelFrame
-          id={first}
-          zone={zone}
-          panel={panels[first]!}
-          style={rest.length ? { flexBasis: `${split * 100}%`, flexGrow: 0 } : undefined}
-        />
-      )}
-      {rest.length > 0 && (
-        <>
-          <SplitHandle
-            row={row}
-            fraction={split}
-            container={ref}
-            onChange={(f) => setSplit(zone, f)}
-            onReset={() => setSplit(zone, 0.5)}
-          />
-          {/* Panels after the first share the rest of the zone equally. */}
-          <div
-            className={cn(
-              'flex min-h-0 min-w-0 flex-1',
-              row ? 'flex-row divide-x divide-border' : 'flex-col divide-y divide-border',
+      {ids.map((id, i) => {
+        const folded = collapsed.includes(id);
+        const divided = open.length === 2 && id === open[0];
+        return (
+          <Fragment key={id}>
+            {i > 0 && !(open.length === 2 && id === open[1] && ids[i - 1] === open[0]) && (
+              <div aria-hidden className={cn('shrink-0 bg-border', row ? 'w-px' : 'h-px')} />
             )}
-          >
-            {rest.map((id) => (
-              <PanelFrame key={id} id={id} zone={zone} panel={panels[id]!} />
-            ))}
-          </div>
-        </>
-      )}
+            <PanelFrame
+              id={id}
+              zone={zone}
+              panel={panels[id]!}
+              folded={folded}
+              style={
+                folded
+                  ? undefined
+                  : divided
+                    ? { flexBasis: `${split * 100}%`, flexGrow: 0, ...min }
+                    : min
+              }
+            />
+            {divided && (
+              <SplitHandle
+                row={row}
+                fraction={split}
+                container={ref}
+                onChange={(f) => setSplit(zone, f)}
+                onReset={() => setSplit(zone, 0.5)}
+              />
+            )}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -227,20 +240,59 @@ function PanelFrame({
   id,
   zone,
   panel,
+  folded,
   style,
 }: {
   id: DockPanelId;
   zone: DockZone;
   panel: DockPanel;
+  folded: boolean;
   style?: React.CSSProperties;
 }) {
   const setDragging = useDockStore((s) => s.setDragging);
+  const toggleCollapsed = useDockStore((s) => s.toggleCollapsed);
+  const showTargets = useRef(0);
   const Icon = panel.icon;
+  const fold = (
+    <Tooltip content={folded ? `Unfold ${panel.title}` : `Fold ${panel.title}`}>
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label={folded ? `Unfold ${panel.title}` : `Fold ${panel.title}`}
+        aria-expanded={!folded}
+        onClick={() => toggleCollapsed(id)}
+      >
+        <ChevronRight className={cn('transition-transform', !folded && 'rotate-90')} />
+      </Button>
+    </Tooltip>
+  );
+  if (folded && zone === 'bottom') {
+    // Below the editor a folded panel is a narrow strip with its name running down it.
+    return (
+      <section
+        aria-label={panel.title}
+        data-dock-panel={id}
+        data-folded
+        className="flex w-7 shrink-0 flex-col items-center gap-1 bg-surface py-1"
+      >
+        {fold}
+        <button
+          type="button"
+          onClick={() => toggleCollapsed(id)}
+          className="flex min-h-0 flex-1 items-center gap-1.5 overflow-hidden text-[0.6875rem] font-semibold tracking-wide whitespace-nowrap text-fg-muted uppercase [writing-mode:vertical-rl] hover:text-fg"
+        >
+          <Icon className="size-3.5 shrink-0 rotate-90" />
+          {panel.title}
+        </button>
+      </section>
+    );
+  }
   return (
     <section
       aria-label={panel.title}
       data-dock-panel={id}
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      data-folded={folded || undefined}
+      className={cn('flex min-h-0 min-w-0 flex-col', folded ? 'shrink-0' : 'flex-1')}
       style={style}
     >
       <header
@@ -249,19 +301,29 @@ function PanelFrame({
           e.dataTransfer.setData(DRAG_TYPE, id);
           e.dataTransfer.effectAllowed = 'move';
           // Let the browser take its drag image before the drop targets cover the page.
-          requestAnimationFrame(() => setDragging(id));
+          cancelAnimationFrame(showTargets.current);
+          showTargets.current = requestAnimationFrame(() => setDragging(id));
         }}
-        onDragEnd={() => setDragging(null)}
+        onDragEnd={() => {
+          // A drag over within a frame (a wobble while clicking a header button) must not
+          // show the drop targets afterwards: they would cover every panel.
+          cancelAnimationFrame(showTargets.current);
+          setDragging(null);
+        }}
         title="Drag to move this panel to the left, right or bottom"
-        className="group/dock flex h-7 shrink-0 cursor-grab items-center gap-1.5 border-b border-border bg-surface pr-1 pl-1.5 active:cursor-grabbing"
+        className={cn(
+          'group/dock flex h-7 shrink-0 cursor-grab items-center gap-1.5 bg-surface pr-1 pl-1.5 active:cursor-grabbing',
+          !folded && 'border-b border-border',
+        )}
       >
         <GripVertical className="size-3 shrink-0 text-fg-subtle opacity-60 group-hover/dock:opacity-100" />
+        {fold}
         <Icon className="size-3.5 shrink-0 text-fg-muted" />
         <h2 className="min-w-0 truncate text-[0.6875rem] font-semibold tracking-wide text-fg-muted uppercase">
           {panel.title}
         </h2>
         <div className="ml-auto flex min-w-0 items-center gap-0.5">
-          {panel.actions}
+          {!folded && panel.actions}
           <MoveMenu id={id} zone={zone} title={panel.title} />
           {panel.onClose && (
             <Tooltip content={`Hide the ${panel.title.toLowerCase()}`}>
@@ -277,7 +339,10 @@ function PanelFrame({
           )}
         </div>
       </header>
-      <div className="relative min-h-0 flex-1">{panel.content}</div>
+      {/* Folded panels keep their state (a terminal keeps running). */}
+      <div className={cn('relative min-h-0 flex-1 overflow-hidden', folded && 'hidden')}>
+        {panel.content}
+      </div>
     </section>
   );
 }
@@ -318,6 +383,23 @@ function DropTargets({ panel }: { panel: DockPanelId }) {
   const setDragging = useDockStore((s) => s.setDragging);
   const current = useDockStore((s) => s.zones[panel]);
   const [over, setOver] = useState<DockZone | null>(null);
+  useEffect(() => {
+    // Never left on screen: a drag that ends anywhere, or any click or key after it
+    // (none of which happen while a drag is still going on), hides the targets.
+    const hide = () => setDragging(null);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && hide();
+    // The window losing focus (another app), not a field inside the page.
+    const onBlur = (e: FocusEvent) => e.target === window && hide();
+    const events = ['dragend', 'drop', 'pointerdown', 'mouseup'] as const;
+    for (const type of events) window.addEventListener(type, hide, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      for (const type of events) window.removeEventListener(type, hide, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [setDragging]);
   const place: Record<DockZone, string> = {
     left: 'inset-y-2 left-2 w-[28%]',
     right: 'inset-y-2 right-2 w-[28%]',

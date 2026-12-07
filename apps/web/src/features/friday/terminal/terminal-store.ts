@@ -4,7 +4,7 @@ import { persist } from 'zustand/middleware';
 import type { RepoTarget } from '@/api/git';
 import * as api from '@/api/terminal';
 import { notify } from '@/lib/notify';
-import { keyOf, selectTarget, useEdithStore } from '../../edith/edith-store';
+import { keyOf, selectFridayTarget, useEdithStore } from '../../edith/edith-store';
 import { useDockStore } from '../layout/dock-store';
 import type { Protocol } from './protocols';
 import { controllerOf, whenReady } from './terminal-io';
@@ -49,7 +49,7 @@ interface TerminalState {
   removeProtocol: (repoId: string, id: string) => void;
 }
 
-const currentKey = () => keyOf(selectTarget(useEdithStore.getState()));
+const currentKey = () => keyOf(selectFridayTarget(useEdithStore.getState()));
 
 /** The `newTerminal` request in progress, if any. */
 let inflight: Promise<string | null> | null = null;
@@ -141,7 +141,7 @@ export const useTerminalStore = create<TerminalState>()(
       newTerminal: () => {
         // A second request while one is starting (the panel and a shortcut at once) shares it.
         if (inflight) return inflight;
-        const target = selectTarget(useEdithStore.getState());
+        const target = selectFridayTarget(useEdithStore.getState());
         const key = keyOf(target);
         if (!target || !key) return Promise.resolve(null);
         inflight = createSession(target, key).finally(() => {
@@ -281,4 +281,33 @@ export async function runInTerminal(text: string, options: { run?: boolean } = {
   else controller.send(body);
   if (options.run !== false) controller.send('\r');
   controller.focus();
+}
+
+/**
+ * Shows a shell the server started on its own (a Zoho Services task, like VS Code's
+ * task terminals) as a tab of `repoId` (or of the current repository).
+ */
+export function adoptTerminal(
+  session: string,
+  repoId: string | null,
+  name: string,
+  focus: boolean,
+) {
+  const key = repoId ? `${repoId}:` : currentKey();
+  if (!key) return;
+  useTerminalStore.setState((s) => {
+    const ids = s.tabs[key] ?? [];
+    return {
+      tabs: ids.includes(session) ? s.tabs : { ...s.tabs, [key]: [...ids, session] },
+      active: focus || !s.active[key] ? { ...s.active, [key]: session } : s.active,
+      names: { ...s.names, [session]: name.slice(0, 40) },
+      runtime: s.runtime[session]
+        ? s.runtime
+        : {
+            ...s.runtime,
+            [session]: { process: name, busy: true, exitCode: null, status: 'connecting' },
+          },
+    };
+  });
+  if (focus) useDockStore.getState().setTerminalOpen(true);
 }

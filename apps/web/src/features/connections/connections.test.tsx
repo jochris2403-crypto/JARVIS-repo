@@ -43,6 +43,8 @@ const main = () => screen.getByRole('main');
 async function openNewConnectionDialog(user: ReturnType<typeof userEvent.setup>) {
   await within(sidebar()).findByText('No connections');
   await user.click(within(sidebar()).getAllByRole('button', { name: 'New connection' })[0]!);
+  // First the kind of database.
+  await user.click(await screen.findByRole('button', { name: /^MySQL —/ }));
   return screen.findByRole('form', { name: 'New connection' });
 }
 
@@ -177,6 +179,7 @@ describe('connection management', () => {
     await within(sidebar()).findByRole('button', { name: 'Shop DB — Not connected' });
 
     await user.click(within(sidebar()).getAllByRole('button', { name: 'New connection' })[0]!);
+    await user.click(await screen.findByRole('button', { name: /^MySQL —/ }));
     form = await screen.findByRole('form', { name: 'New connection' });
     await fillForm(user);
     await user.click(within(form).getByRole('button', { name: 'Save' }));
@@ -201,7 +204,7 @@ describe('connection management', () => {
     };
 
     let dialog = await openDeleteDialog();
-    expect(dialog).toHaveTextContent('Nothing on the MySQL server is changed.');
+    expect(dialog).toHaveTextContent('Nothing on the server is changed.');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(api.profiles).toHaveLength(1);
 
@@ -222,10 +225,49 @@ describe('connection management', () => {
     await user.click(screen.getByRole('button', { name: 'Active connection: Shop DB' }));
     await user.click(await screen.findByRole('button', { name: 'Disconnect from Shop DB' }));
     expect(
-      await screen.findByRole('heading', { name: 'No active MySQL connection' }),
+      await screen.findByRole('heading', { name: 'No active database connection' }),
     ).toBeInTheDocument();
     expect(
       within(sidebar()).getByRole('button', { name: 'Shop DB — Not connected' }),
     ).toBeInTheDocument();
+  });
+
+  it('asks for the kind of database first and shows its own fields', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await within(sidebar()).findByText('No connections');
+    await user.click(within(sidebar()).getAllByRole('button', { name: 'New connection' })[0]!);
+    const picker = await screen.findByRole('group', { name: 'Database engine' });
+    expect(within(picker).getAllByRole('button')).toHaveLength(5);
+
+    await user.click(within(picker).getByRole('button', { name: /^Cassandra —/ }));
+    let form = await screen.findByRole('form', { name: 'New connection' });
+    expect(within(form).getByLabelText('Contact points')).toBeInTheDocument();
+    expect(within(form).getByLabelText('Local data centre')).toHaveValue('datacenter1');
+    expect(within(form).getByLabelText('Port')).toHaveValue('9042');
+    expect(within(form).getByLabelText(/Default keyspace/)).toBeInTheDocument();
+
+    await user.click(within(form).getByRole('button', { name: /Engine/ }));
+    await user.click(await screen.findByRole('button', { name: /^PostgreSQL —/ }));
+    form = await screen.findByRole('form', { name: 'New connection' });
+    expect(within(form).getByLabelText('Port')).toHaveValue('5432');
+    expect(within(form).getByText(/The database to connect to/)).toBeInTheDocument();
+    expect(within(form).queryByLabelText('Local data centre')).not.toBeInTheDocument();
+
+    await user.click(within(form).getByRole('button', { name: /Engine/ }));
+    await user.click(await screen.findByRole('button', { name: /^ClickHouse —/ }));
+    form = await screen.findByRole('form', { name: 'New connection' });
+    expect(within(form).getByLabelText('Port')).toHaveValue('8123');
+    expect(
+      within(form).getByText(/full URL such as https:\/\/abc\.clickhouse\.cloud/),
+    ).toBeInTheDocument();
+    expect(within(form).getByLabelText(/Default database/)).toBeInTheDocument();
+
+    await user.click(within(form).getByRole('button', { name: /Engine/ }));
+    await user.click(await screen.findByRole('button', { name: /^Elasticsearch —/ }));
+    form = await screen.findByRole('form', { name: 'New connection' });
+    expect(within(form).getByLabelText('Port')).toHaveValue('9200');
+    expect(within(form).queryByLabelText(/Default database/)).not.toBeInTheDocument();
+    expect(within(form).getByText(/Use apikey to sign in with an API key/)).toBeInTheDocument();
   });
 });

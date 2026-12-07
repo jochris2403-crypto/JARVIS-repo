@@ -23,6 +23,10 @@ interface ErdState {
   expanded: Record<string, boolean>;
   /** Tables to select and zoom to when the designer next opens (e.g. from the explorer). */
   pendingFocus: string[] | null;
+  /** The tables visited in the one-table view, oldest first; the last is on screen. */
+  trail: string[];
+  /** The `connectionId:database` the trail belongs to. */
+  trailContext: string | null;
 
   setDetail: (detail: DetailLevel) => void;
   setShowInferred: (value: boolean) => void;
@@ -39,9 +43,18 @@ interface ErdState {
   requestFocus: (tables: string[]) => void;
   /** Returns and clears the pending focus. */
   takePendingFocus: () => string[] | null;
+  /**
+   * Records that the one-table view shows `table`. `step`: walked to from the table on
+   * screen (appended); `restart`: chosen from the list; `jump`: from the URL, e.g. browser
+   * back (steps back to its last visit, otherwise starts again).
+   */
+  visit: (table: string, context: string, how: 'step' | 'restart' | 'jump') => void;
+  /** Steps back along the trail, keeping its first `length` tables. */
+  truncateTrail: (length: number) => void;
 }
 
 const MAX_SAVED_LAYOUTS = 20;
+const MAX_TRAIL = 30;
 
 export const useErdStore = create<ErdState>()(
   persist(
@@ -57,6 +70,8 @@ export const useErdStore = create<ErdState>()(
       activeEdges: {},
       expanded: {},
       pendingFocus: null,
+      trail: [],
+      trailContext: null,
 
       setDetail: (detail) => set({ detail, expanded: {} }),
       setShowInferred: (showInferred) => set({ showInferred }),
@@ -91,6 +106,17 @@ export const useErdStore = create<ErdState>()(
         if (pending) set({ pendingFocus: null });
         return pending;
       },
+      visit: (table, context, how) =>
+        set((s) => {
+          const trail = s.trailContext === context ? s.trail : [];
+          if (how === 'restart') return { trail: [table], trailContext: context };
+          if (trail.at(-1) === table) return { trailContext: context };
+          if (how === 'step')
+            return { trail: [...trail, table].slice(-MAX_TRAIL), trailContext: context };
+          const at = trail.lastIndexOf(table);
+          return { trail: at === -1 ? [table] : trail.slice(0, at + 1), trailContext: context };
+        }),
+      truncateTrail: (length) => set((s) => ({ trail: s.trail.slice(0, Math.max(1, length)) })),
     }),
     {
       name: 'jarvis.erd',

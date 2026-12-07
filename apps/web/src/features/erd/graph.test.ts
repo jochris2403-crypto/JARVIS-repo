@@ -11,9 +11,11 @@ import {
   computeHighlight,
   defaultDetail,
   findJunctionTables,
+  focusHighlight,
   inferRelationships,
   joinOrder,
   nodeColumns,
+  relatedTables,
 } from './graph';
 import { layoutGraph } from './layout';
 
@@ -338,6 +340,98 @@ describe('computeHighlight', () => {
     expect(roles.orders).toBe('selected');
     expect(edges['fk:orders:fk_order']).toBe('strong');
     expect(edges['fk:phones:fk_phone']).toBe('normal');
+  });
+});
+
+describe('relatedTables', () => {
+  const rels = fkGraph.relationships;
+  const names = (r: ReturnType<typeof relatedTables>) =>
+    r.related.map((e) => `${e.direction}:${e.table}@${e.depth}<${e.through}`);
+
+  it('lists direct parents and children', () => {
+    expect(names(relatedTables(rels, 'orders', 'direct'))).toEqual([
+      'parent:contacts@1<orders',
+      'child:items@1<orders',
+    ]);
+  });
+
+  it('walks ancestors level by level', () => {
+    expect(names(relatedTables(rels, 'items', 'parents'))).toEqual([
+      'parent:orders@1<items',
+      'parent:contacts@2<orders',
+    ]);
+  });
+
+  it('walks descendants once each', () => {
+    const r = relatedTables(rels, 'contacts', 'children');
+    expect(names(r).sort()).toEqual([
+      'child:contact_tags@1<contacts',
+      'child:items@2<orders',
+      'child:orders@1<contacts',
+      'child:phones@1<contacts',
+    ]);
+  });
+
+  it('finds everything connected through either direction', () => {
+    const r = relatedTables(rels, 'items', 'connected');
+    expect(r.related.map((e) => e.table).sort()).toEqual([
+      'contact_tags',
+      'contacts',
+      'orders',
+      'phones',
+      'tags',
+    ]);
+    expect(r.related.find((e) => e.table === 'tags')).toMatchObject({
+      direction: 'parent',
+      depth: 4,
+      through: 'contact_tags',
+    });
+  });
+
+  it('treats merged many-to-many links as undirected', () => {
+    const merged = buildGraph(schema, { includeInferred: false, mergeJunctions: true });
+    expect(names(relatedTables(merged.relationships, 'tags', 'direct'))).toEqual([
+      'many:contacts@1<tags',
+    ]);
+    expect(relatedTables(merged.relationships, 'tags', 'parents').related).toEqual([]);
+    expect(relatedTables(merged.relationships, 'tags', 'children').related).toEqual([]);
+  });
+
+  it('keeps self references apart', () => {
+    const tree = table(
+      'nodes',
+      [col('id', 'int unsigned', true), col('parent_id')],
+      [fk('fk_parent', ['parent_id'], 'nodes', ['id'])],
+    );
+    const g = buildGraph(schemaOf([tree]), { includeInferred: false, mergeJunctions: false });
+    const r = relatedTables(g.relationships, 'nodes', 'connected');
+    expect(r.related).toEqual([]);
+    expect(r.selfReferences).toHaveLength(1);
+  });
+
+  it('is empty for an unrelated table', () => {
+    expect(relatedTables(rels, 'audit', 'connected')).toEqual({ related: [], selfReferences: [] });
+  });
+});
+
+describe('focusHighlight', () => {
+  const rels = fkGraph.relationships;
+
+  it('marks direct parents and children', () => {
+    const { roles, edges } = focusHighlight(rels, 'orders', 'direct');
+    expect(roles).toEqual({ orders: 'selected', contacts: 'parent', items: 'child' });
+    expect(Object.keys(edges).sort()).toEqual(['fk:items:fk_item', 'fk:orders:fk_order']);
+  });
+
+  it('draws every foreign key among ancestors', () => {
+    const { roles, edges } = focusHighlight(rels, 'items', 'parents');
+    expect(roles).toEqual({ items: 'selected', orders: 'parent', contacts: 'parent' });
+    expect(Object.keys(edges).sort()).toEqual(['fk:items:fk_item', 'fk:orders:fk_order']);
+  });
+
+  it('shows far tables as connected', () => {
+    const { roles } = focusHighlight(rels, 'items', 'connected');
+    expect(roles).toMatchObject({ orders: 'parent', contacts: 'connected', tags: 'connected' });
   });
 });
 

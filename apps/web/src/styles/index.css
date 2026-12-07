@@ -4,7 +4,7 @@
 @import '@fontsource-variable/jetbrains-mono';
 
 /*
- * JARVIS design tokens.
+ * S.T.A.R.K. design tokens.
  *
  * Every colour used in the UI comes from these variables; components never use
  * raw palette classes (e.g. `bg-zinc-900`). Dark is the primary theme. The
@@ -99,7 +99,7 @@
  * block above and override surfaces, lines, text and accent; `u` builds on the
  * light block. --accent-muted and --ring derive from --accent automatically.
  */
-[data-theme='jarvis'] {
+[data-theme='arctic'] {
   --bg: #040b13;
   --surface: #06111c;
   --surface-raised: #0a1826;
@@ -118,7 +118,7 @@
   --grid-dot: rgb(54 214 255 / 0.06);
 }
 
-[data-theme='friday'] {
+[data-theme='ember'] {
   --bg: #0d0a0a;
   --surface: #141011;
   --surface-raised: #1b1516;
@@ -136,7 +136,7 @@
   --grid-dot: rgb(255 106 61 / 0.05);
 }
 
-[data-theme='edith'] {
+[data-theme='amber'] {
   --bg: #080806;
   --surface: #0d0c0a;
   --surface-raised: #13120f;
@@ -155,7 +155,7 @@
   --grid-dot: rgb(255 176 32 / 0.05);
 }
 
-[data-theme='vision'] {
+[data-theme='orchid'] {
   --bg: #10080e;
   --surface: #170c14;
   --surface-raised: #1f111b;
@@ -175,7 +175,7 @@
   --grid-dot: rgb(255 210 63 / 0.04);
 }
 
-[data-theme='karen'] {
+[data-theme='cobalt'] {
   --bg: #070b18;
   --surface: #0a1022;
   --surface-raised: #0f172d;
@@ -194,7 +194,7 @@
   --grid-dot: rgb(255 70 85 / 0.045);
 }
 
-[data-theme='ultron'] {
+[data-theme='carbon'] {
   --bg: #060607;
   --surface: #0b0b0d;
   --surface-raised: #111114;
@@ -213,7 +213,7 @@
   --grid-dot: rgb(255 46 59 / 0.05);
 }
 
-[data-theme='dum-e'] {
+[data-theme='circuit'] {
   --bg: #0c0d0b;
   --surface: #121411;
   --surface-raised: #181a16;
@@ -232,7 +232,7 @@
   --grid-dot: rgb(168 226 47 / 0.045);
 }
 
-[data-theme='u'] {
+[data-theme='sandstone'] {
   --bg: #efece6;
   --surface: #f4f2ee;
   --surface-raised: #fbfaf8;
@@ -251,9 +251,9 @@
   --ring: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-/* Variants of the AI themes (Karen deliberately has none). Light variants build on the light block. */
+/* Variants of the AI themes. Light variants build on the light block. */
 
-[data-theme='jarvis-light'] {
+[data-theme='arctic-light'] {
   --bg: #eef4f8;
   --surface: #f5f9fc;
   --surface-raised: #ffffff;
@@ -272,7 +272,7 @@
   --ring: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-[data-theme='jarvis-mk3'] {
+[data-theme='arctic-hot-rod'] {
   --bg: #0f0707;
   --surface: #160a0a;
   --surface-raised: #1e0e0e;
@@ -291,7 +291,7 @@
   --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
-[data-theme='friday-light'] {
+[data-theme='ember-light'] {
   --bg: #f8f1ee;
   --surface: #fbf6f4;
   --surface-raised: #ffffff;
@@ -310,7 +310,7 @@
   --ring: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-[data-theme='friday-midnight'] {
+[data-theme='ember-midnight'] {
   --bg: #000000;
   --surface: #070505;
   --surface-raised: #0e0a0a;
@@ -328,7 +328,7 @@
   --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
-[data-theme='edith-light'] {
+[data-theme='amber-light'] {
   --bg: #f7f3ea;
   --surface: #fbf8f1;
   --surface-raised: #ffffff;
@@ -347,7 +347,7 @@
   --ring: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-[data-theme='edith-tactical'] {
+[data-theme='amber-field'] {
   --bg: #0b0d08;
   --surface: #10130c;
   --surface-raised: #161a11;
@@ -365,7 +365,7 @@
   --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
-[data-theme='vision-light'] {
+[data-theme='orchid-light'] {
   --bg: #f6eff3;
   --surface: #faf5f8;
   --surface-raised: #ffffff;
@@ -384,7 +384,7 @@
   --ring: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-[data-theme='vision-mind-stone'] {
+[data-theme='orchid-gold'] {
   --bg: #14070a;
   --surface: #1c0a0e;
   --surface-raised: #250e13;
@@ -403,7 +403,7 @@
   --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
-[data-theme='ultron-light'] {
+[data-theme='carbon-light'] {
   --bg: #f1f1f3;
   --surface: #f7f7f9;
   --surface-raised: #ffffff;
@@ -423,7 +423,7 @@
   --ring: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-[data-theme='ultron-vibranium'] {
+[data-theme='carbon-violet'] {
   --bg: #07070c;
   --surface: #0c0c14;
   --surface-raised: #12121d;
@@ -441,7 +441,7 @@
   --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
-[data-theme='dum-e-light'] {
+[data-theme='circuit-light'] {
   --bg: #f2f4ee;
   --surface: #f7f9f3;
   --surface-raised: #ffffff;
@@ -460,7 +460,7 @@
   --ring: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-[data-theme='dum-e-blueprint'] {
+[data-theme='circuit-blueprint'] {
   --bg: #071427;
   --surface: #0a1a31;
   --surface-raised: #0e213c;
@@ -478,7 +478,46 @@
   --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
-[data-theme='u-dark'] {
+[data-theme='cobalt-light'] {
+  --bg: #eef1f9;
+  --surface: #f5f7fc;
+  --surface-raised: #ffffff;
+  --surface-overlay: #ffffff;
+  --surface-hover: #e3e8f4;
+  --surface-active: #d7deee;
+  --border: #d9dfee;
+  --border-strong: #bfc8de;
+  --fg: #0c1430;
+  --fg-muted: #46507a;
+  --fg-subtle: #7b84a6;
+  --accent: #d61f33;
+  --accent-strong: #b3172a;
+  --accent-fg: #ffffff;
+  --accent-muted: color-mix(in srgb, var(--accent) 11%, transparent);
+  --danger: #c2410c;
+  --ring: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+[data-theme='cobalt-crimson'] {
+  --bg: #0c0405;
+  --surface: #120608;
+  --surface-raised: #1a090c;
+  --surface-overlay: #210c10;
+  --surface-hover: #290f14;
+  --surface-active: #35141a;
+  --border: #2b1015;
+  --border-strong: #42181f;
+  --fg: #fbecec;
+  --fg-muted: #cfa0a4;
+  --fg-subtle: #8a6065;
+  --accent: #f5c542;
+  --accent-strong: #f8d675;
+  --accent-fg: #1d1500;
+  --danger: #ff6b6b;
+  --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+[data-theme='sandstone-dark'] {
   --bg: #0e0c0a;
   --surface: #15120f;
   --surface-raised: #1c1814;
@@ -496,7 +535,7 @@
   --grid-dot: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
-[data-theme='u-midnight'] {
+[data-theme='sandstone-midnight'] {
   --bg: #000000;
   --surface: #060606;
   --surface-raised: #0d0d0d;

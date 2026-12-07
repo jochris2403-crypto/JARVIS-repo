@@ -47,17 +47,19 @@ export class SavedQueryService {
   }
 
   create(input: SavedQueryCreate): SavedQuery {
-    this.assertConnection(input.connectionId);
+    const engine = this.assertConnection(input.connectionId);
     if (input.folderId) this.store.getFolder(input.folderId);
     this.assertQueryNameFree(input.name, input.folderId);
-    return this.store.createQuery(normalise(input));
+    return this.store.createQuery(normalise({ ...input, engine }));
   }
 
   update(id: string, input: SavedQueryUpdate): SavedQuery {
     const existing = this.store.getQuery(id);
-    if (input.connectionId !== undefined) this.assertConnection(input.connectionId);
+    // Moving a query to another connection re-stamps the engine it was written for.
+    const engine =
+      input.connectionId !== undefined ? this.assertConnection(input.connectionId) : undefined;
     if (input.folderId) this.store.getFolder(input.folderId);
-    const next = { ...existing, ...input };
+    const next = { ...existing, ...input, ...(engine ? { engine } : {}) };
     if (input.name !== undefined || input.folderId !== undefined) {
       this.assertQueryNameFree(next.name, next.folderId, id);
     }
@@ -79,10 +81,11 @@ export class SavedQueryService {
     this.store.deleteQuery(id);
   }
 
-  private assertConnection(connectionId: string): void {
-    if (!this.connections.list().some((c) => c.id === connectionId)) {
-      throw AppError.notFound('Connection not found');
-    }
+  /** Returns the connection's engine. */
+  private assertConnection(connectionId: string): SavedQuery['engine'] {
+    const connection = this.connections.list().find((c) => c.id === connectionId);
+    if (!connection) throw AppError.notFound('Connection not found');
+    return connection.engine;
   }
 
   private assertFolderNameFree(name: string, exceptId?: string): void {

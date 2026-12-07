@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
-import { selectTarget, useEdithStore } from '../../edith/edith-store';
+import { selectFridayTarget, useEdithStore } from '../../edith/edith-store';
 import { useFridayStore } from '../friday-store';
 import { shortcutHint } from '../shortcuts';
 import { ClaudeButton } from '../claude/claude-ui';
@@ -74,7 +74,7 @@ export function TerminalActions() {
 }
 
 function ProtocolsMenu() {
-  const repoId = useEdithStore((s) => s.activeRepoId);
+  const repoId = useEdithStore((s) => s.fridayRepoId);
   const saved = useTerminalStore((s) => (repoId ? s.protocols[repoId] : undefined)) ?? NONE;
   const removeProtocol = useTerminalStore((s) => s.removeProtocol);
   const [suggested, setSuggested] = useState<Protocol[]>([]);
@@ -82,7 +82,7 @@ function ProtocolsMenu() {
 
   // Read the repository's build files when the menu opens.
   const load = async () => {
-    const target = selectTarget(useEdithStore.getState());
+    const target = selectFridayTarget(useEdithStore.getState());
     if (!target) return;
     await useFridayStore.getState().loadFiles();
     const files = new Set(

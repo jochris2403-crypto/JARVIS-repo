@@ -1,5 +1,11 @@
-import type { ConnectionProfile, ConnectionTestResult } from '@jarvis/shared';
-import { CircleAlert, CircleCheck, PlugZap } from 'lucide-react';
+import {
+  DATABASE_ENGINES,
+  ENGINES,
+  type ConnectionProfile,
+  type ConnectionTestResult,
+  type DatabaseEngine,
+} from '@jarvis/shared';
+import { ArrowLeft, CircleAlert, CircleCheck, PlugZap } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiClientError } from '@/api/client';
 import { testConnection } from '@/api/connections';
@@ -21,6 +27,7 @@ import { errorMessage } from '@/lib/errors';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection-store';
+import { EngineMark } from './engine-mark';
 import {
   initialValues,
   parseForm,
@@ -48,25 +55,97 @@ export function ConnectionDialog() {
   return (
     <Dialog open={dialog !== null} onOpenChange={(open) => !open && closeDialog()}>
       <DialogContent className="top-[8%] max-w-xl" onInteractOutside={(e) => e.preventDefault()}>
-        {dialog && (
-          // Keyed so every open starts from fresh state.
-          <ConnectionForm
-            key={dialog.mode === 'edit' ? dialog.id : 'create'}
-            profile={profile}
-            onDone={closeDialog}
-          />
-        )}
+        {dialog &&
+          (dialog.mode === 'edit' ? (
+            // Keyed so every open starts from fresh state.
+            <ConnectionForm key={dialog.id} profile={profile} onDone={closeDialog} />
+          ) : (
+            <CreateConnection onDone={closeDialog} />
+          ))}
       </DialogContent>
     </Dialog>
   );
 }
 
-function ConnectionForm({ profile, onDone }: { profile?: ConnectionProfile; onDone: () => void }) {
+/** A new connection: first the kind of database, then its settings. */
+function CreateConnection({ onDone }: { onDone: () => void }) {
+  const [engine, setEngine] = useState<DatabaseEngine | null>(null);
+  if (!engine) return <EnginePicker onPick={setEngine} onCancel={onDone} />;
+  return <ConnectionForm initialEngine={engine} onBack={() => setEngine(null)} onDone={onDone} />;
+}
+
+function EnginePicker({
+  onPick,
+  onCancel,
+}: {
+  onPick: (engine: DatabaseEngine) => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div>
+      <DialogHeader>
+        <DialogTitle>New connection</DialogTitle>
+        <DialogDescription>Which kind of database do you want to connect to?</DialogDescription>
+      </DialogHeader>
+      <DialogBody>
+        <div role="group" aria-label="Database engine" className="grid gap-2">
+          {DATABASE_ENGINES.map((id, index) => {
+            const engine = ENGINES[id];
+            return (
+              <button
+                key={id}
+                type="button"
+                autoFocus={index === 0}
+                onClick={() => onPick(id)}
+                aria-label={`${engine.label} — ${engine.description}`}
+                className="flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2.5 text-left transition-colors hover:border-accent hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <EngineMark engine={id} size="lg" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium">{engine.label}</span>
+                  <span className="block text-2xs text-fg-muted">{engine.description}</span>
+                </span>
+                <span className="text-2xs text-fg-subtle">{engineFeatures(id)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
+/** What the engine offers, in a few words, for the picker. */
+function engineFeatures(id: DatabaseEngine): string {
+  const engine = ENGINES[id];
+  if (engine.editRows) return 'All workspaces';
+  return `${engine.workspaces.length} workspaces · ${engine.language} editor`;
+}
+
+function ConnectionForm({
+  profile,
+  initialEngine,
+  onBack,
+  onDone,
+}: {
+  profile?: ConnectionProfile;
+  initialEngine?: DatabaseEngine;
+  onBack?: () => void;
+  onDone: () => void;
+}) {
   const editing = profile !== undefined;
   const save = useConnectionStore((s) => s.save);
   const connect = useConnectionStore((s) => s.connect);
 
-  const [values, setValues] = useState<ConnectionFormValues>(() => initialValues(profile));
+  const [values, setValues] = useState<ConnectionFormValues>(() =>
+    initialValues(profile, initialEngine),
+  );
+  const engine = ENGINES[values.engine];
   const [errors, setErrors] = useState<ConnectionFormErrors>({});
   /** In edit mode the stored password is kept unless the user types a new one. */
   const [passwordTouched, setPasswordTouched] = useState(false);
@@ -153,10 +232,13 @@ function ConnectionForm({ profile, onDone }: { profile?: ConnectionProfile; onDo
       aria-label={editing ? 'Edit connection' : 'New connection'}
     >
       <DialogHeader>
-        <DialogTitle>{editing ? 'Edit connection' : 'New connection'}</DialogTitle>
+        <DialogTitle className="flex items-center gap-2">
+          <EngineMark engine={values.engine} size="md" />
+          {editing ? `Edit ${engine.label} connection` : `New ${engine.label} connection`}
+        </DialogTitle>
         <DialogDescription>
-          The password is encrypted and stored by the JARVIS server. It is never sent back to the
-          browser.
+          The password is encrypted and stored by the S.T.A.R.K. server. It is never sent back to
+          the browser.
         </DialogDescription>
       </DialogHeader>
 
@@ -173,12 +255,31 @@ function ConnectionForm({ profile, onDone }: { profile?: ConnectionProfile; onDo
         </Field>
 
         <div className="grid grid-cols-[1fr_7rem] gap-3">
-          <Field label="Host" htmlFor="conn-host" error={errors.host}>
+          <Field
+            label={values.engine === 'cassandra' ? 'Contact points' : 'Host'}
+            htmlFor="conn-host"
+            error={errors.host}
+            hint={
+              values.engine === 'cassandra'
+                ? 'One or more nodes, comma-separated. The driver discovers the rest.'
+                : values.engine === 'clickhouse'
+                  ? 'A host name, or a full URL such as https://abc.clickhouse.cloud:8443 (the HTTP interface).'
+                  : values.engine === 'elasticsearch'
+                    ? 'A host name, or a full URL such as https://my-deployment.es.io:443.'
+                    : undefined
+            }
+          >
             <Input
               {...fieldProps('host', 'conn-host')}
               value={values.host}
               onChange={(e) => set('host', e.target.value)}
-              placeholder="127.0.0.1 or db.example.com"
+              placeholder={
+                values.engine === 'cassandra'
+                  ? '10.0.0.1, 10.0.0.2'
+                  : values.engine === 'clickhouse' || values.engine === 'elasticsearch'
+                    ? '127.0.0.1 or https://…'
+                    : '127.0.0.1 or db.example.com'
+              }
               autoCapitalize="none"
               spellCheck={false}
               className="font-mono"
@@ -196,9 +297,21 @@ function ConnectionForm({ profile, onDone }: { profile?: ConnectionProfile; onDo
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Username" htmlFor="conn-user" error={errors.user}>
+          <Field
+            label="Username"
+            htmlFor="conn-user"
+            error={errors.user}
+            hint={
+              values.engine === 'cassandra'
+                ? 'Ignored when the cluster does not require authentication.'
+                : values.engine === 'elasticsearch'
+                  ? 'Use apikey to sign in with an API key (put the encoded key in Password).'
+                  : undefined
+            }
+          >
             <Input
               {...fieldProps('user', 'conn-user')}
+              placeholder={engine.defaultUser}
               value={values.user}
               onChange={(e) => set('user', e.target.value)}
               autoComplete="off"
@@ -233,22 +346,40 @@ function ConnectionForm({ profile, onDone }: { profile?: ConnectionProfile; onDo
         </div>
 
         <div className="grid grid-cols-[1fr_7rem] gap-3">
-          <Field
-            label="Default database"
-            htmlFor="conn-database"
-            optional
-            error={errors.database}
-            hint="Opened automatically after connecting."
-          >
-            <Input
-              {...fieldProps('database', 'conn-database')}
-              value={values.database}
-              onChange={(e) => set('database', e.target.value)}
-              autoCapitalize="none"
-              spellCheck={false}
-              className="font-mono"
-            />
-          </Field>
+          {values.engine === 'elasticsearch' ? (
+            <p className="self-end pb-2 text-xs text-muted-foreground">
+              The whole cluster is browsed: its indices, data streams and aliases are listed after
+              connecting.
+            </p>
+          ) : (
+            <Field
+              label={
+                values.engine === 'postgres'
+                  ? 'Database'
+                  : values.engine === 'cassandra'
+                    ? 'Default keyspace'
+                    : 'Default database'
+              }
+              htmlFor="conn-database"
+              optional
+              error={errors.database}
+              hint={
+                values.engine === 'postgres'
+                  ? 'The database to connect to (postgres when empty). Its schemas are listed after connecting.'
+                  : 'Opened automatically after connecting.'
+              }
+            >
+              <Input
+                {...fieldProps('database', 'conn-database')}
+                placeholder={values.engine === 'postgres' ? 'postgres' : undefined}
+                value={values.database}
+                onChange={(e) => set('database', e.target.value)}
+                autoCapitalize="none"
+                spellCheck={false}
+                className="font-mono"
+              />
+            </Field>
+          )}
           <Field label="Timeout (s)" htmlFor="conn-timeout" error={errors.timeoutSeconds}>
             <Input
               {...fieldProps('timeoutSeconds', 'conn-timeout')}
@@ -260,11 +391,30 @@ function ConnectionForm({ profile, onDone }: { profile?: ConnectionProfile; onDo
           </Field>
         </div>
 
+        {values.engine === 'cassandra' && (
+          <Field
+            label="Local data centre"
+            htmlFor="conn-dc"
+            error={errors.localDataCenter}
+            hint="The data centre the driver sends requests to, as the nodes report it (nodetool status)."
+          >
+            <Input
+              {...fieldProps('localDataCenter', 'conn-dc')}
+              value={values.localDataCenter}
+              onChange={(e) => set('localDataCenter', e.target.value)}
+              placeholder="datacenter1"
+              autoCapitalize="none"
+              spellCheck={false}
+              className="font-mono"
+            />
+          </Field>
+        )}
+
         <div className="flex flex-col divide-y divide-border rounded-md border border-border">
           <ToggleRow
             id="conn-ssl"
             label="Use SSL/TLS"
-            description="Encrypt traffic between JARVIS and the MySQL server."
+            description={`Encrypt traffic between S.T.A.R.K. and the ${engine.label} server.`}
             checked={values.sslEnabled}
             onChange={(v) => set('sslEnabled', v)}
             disabled={saving !== null}
@@ -303,7 +453,7 @@ function ConnectionForm({ profile, onDone }: { profile?: ConnectionProfile; onDo
           <ToggleRow
             id="conn-readonly"
             label="Read-only"
-            description="JARVIS will refuse every operation that changes data or structure on this connection."
+            description="S.T.A.R.K. will refuse every operation that changes data or structure on this connection."
             checked={values.readOnly}
             onChange={(v) => set('readOnly', v)}
             disabled={saving !== null}
@@ -314,7 +464,7 @@ function ConnectionForm({ profile, onDone }: { profile?: ConnectionProfile; onDo
       {/* Outside the scrolling body so results are always visible next to the buttons. */}
       {(test.status === 'ok' || test.status === 'error' || submitError) && (
         <div className="flex flex-col gap-2 border-t border-border px-5 py-3">
-          <TestResult state={test} />
+          <TestResult state={test} engine={values.engine} />
           {submitError && (
             <p role="alert" className="rounded-md bg-danger-muted px-3 py-2 text-xs text-danger">
               {submitError}
@@ -324,13 +474,20 @@ function ConnectionForm({ profile, onDone }: { profile?: ConnectionProfile; onDo
       )}
 
       <DialogFooter className="justify-between">
-        <Button
-          onClick={() => void runTest()}
-          loading={test.status === 'testing'}
-          disabled={saving !== null}
-        >
-          {test.status !== 'testing' && <PlugZap />} Test connection
-        </Button>
+        <div className="flex items-center gap-2">
+          {onBack && (
+            <Button variant="ghost" onClick={onBack} disabled={saving !== null}>
+              <ArrowLeft /> Engine
+            </Button>
+          )}
+          <Button
+            onClick={() => void runTest()}
+            loading={test.status === 'testing'}
+            disabled={saving !== null}
+          >
+            {test.status !== 'testing' && <PlugZap />} Test connection
+          </Button>
+        </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" onClick={onDone} disabled={saving !== null}>
             Cancel
@@ -371,7 +528,7 @@ function ToggleRow(props: {
   );
 }
 
-function TestResult({ state }: { state: TestState }) {
+function TestResult({ state, engine }: { state: TestState; engine: DatabaseEngine }) {
   if (state.status === 'idle' || state.status === 'testing') return null;
   const ok = state.status === 'ok';
   return (
@@ -391,8 +548,10 @@ function TestResult({ state }: { state: TestState }) {
         <span>
           Connection successful.{' '}
           <span className="font-mono text-2xs">
-            MySQL {state.result.serverVersion} · {state.result.authenticatedAs} ·{' '}
-            {state.result.latencyMs} ms
+            {engine === 'mysql'
+              ? `MySQL ${state.result.serverVersion}`
+              : state.result.serverVersion}{' '}
+            · {state.result.authenticatedAs} · {state.result.latencyMs} ms
           </span>
         </span>
       ) : (

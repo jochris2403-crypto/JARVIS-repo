@@ -15,7 +15,7 @@ import {
 } from '@jarvis/shared';
 
 /*
- * Grid state → QuerySpec. The Data Explorer never builds SQL: it describes the page,
+ * Grid state → QuerySpec. Browse mode never builds SQL: it describes the page,
  * the filtered count, a single record or an export as a QuerySpec, which the server
  * validates against the schema and compiles with bound parameters.
  */
@@ -41,9 +41,35 @@ const NUMERIC = new Set([
   'float',
   'double',
   'real',
+  // PostgreSQL
+  'double precision',
+  'money',
+  'oid',
+  // Cassandra
+  'varint',
+  'counter',
 ]);
-const TEMPORAL = new Set(['date', 'datetime', 'timestamp', 'time', 'year']);
-const BINARY = new Set(['binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob']);
+const TEMPORAL = new Set([
+  'date',
+  'datetime',
+  'timestamp',
+  'time',
+  'year',
+  // PostgreSQL
+  'timestamptz',
+  'timetz',
+  'interval',
+]);
+const BINARY = new Set([
+  'binary',
+  'varbinary',
+  'tinyblob',
+  'blob',
+  'mediumblob',
+  'longblob',
+  // PostgreSQL
+  'bytea',
+]);
 const SPATIAL = new Set([
   'geometry',
   'point',
@@ -62,7 +88,7 @@ export function columnCategory(column: Pick<ColumnInfo, 'dataType'>): ColumnCate
   if (TEMPORAL.has(type)) return 'temporal';
   if (BINARY.has(type)) return 'binary';
   if (SPATIAL.has(type)) return 'spatial';
-  if (type === 'json') return 'json';
+  if (type === 'json' || type === 'jsonb') return 'json';
   if (type === 'bit') return 'bit';
   return 'text';
 }

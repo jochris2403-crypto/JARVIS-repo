@@ -10,7 +10,7 @@ import {
 } from '@codemirror/view';
 import { getIndentUnit, indentUnit } from '@codemirror/language';
 import { copilotComplete, copilotEvent } from '@/api/copilot';
-import { keyOf, selectTarget, useEdithStore } from '../../edith/edith-store';
+import { keyOf, selectFridayTarget, useEdithStore } from '../../edith/edith-store';
 import { useFridayStore } from '../friday-store';
 import { useCopilotStore } from './copilot-store';
 
@@ -65,7 +65,7 @@ let version = 0;
 
 /** The file on screen, as Copilot needs it. */
 function activeFile() {
-  const target = selectTarget(useEdithStore.getState());
+  const target = selectFridayTarget(useEdithStore.getState());
   const key = keyOf(target);
   const f = useFridayStore.getState();
   const id = key ? f.active[key] : null;

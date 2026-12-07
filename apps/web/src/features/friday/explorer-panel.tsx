@@ -1,4 +1,5 @@
 import {
+  MessageSquarePlus,
   ChevronRight,
   File,
   FilePlus,
@@ -17,9 +18,12 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { useActiveStatus } from '../edith/edith-store';
 import { PromptDialog } from '../edith/prompt-dialog';
+import { addPathToChat } from './chat/chat-context';
 import { useActiveTabs, useFridayStore } from './friday-store';
+import { ExplorerSections } from './ide/explorer-sections';
 import { shortcutHint } from './shortcuts';
 import { PATH_DRAG_TYPE } from './terminal/terminal-io';
+import { names } from '@/lib/names';
 
 interface TreeNode {
   name: string;
@@ -194,6 +198,15 @@ export function ExplorerPanel() {
                 <Button
                   size="icon-xs"
                   variant="ghost"
+                  aria-label={`Add ${child.path} to the chat`}
+                  title="Add to the chat"
+                  onClick={() => addPathToChat(child.path)}
+                >
+                  <MessageSquarePlus />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
                   aria-label={`Rename ${child.path}`}
                   onClick={() => setRenaming(child.path)}
                 >
@@ -272,6 +285,7 @@ export function ExplorerPanel() {
           </p>
         )}
       </div>
+      <ExplorerSections />
 
       <PromptDialog
         open={creating || newFilePending}
@@ -312,7 +326,7 @@ export function ExplorerPanel() {
         onOpenChange={(o) => !o && setDeleting(null)}
         destructive
         title={`Delete ${deleting ?? ''}?`}
-        description="The file is removed from disk. If it is tracked, E.D.I.T.H. shows the deletion as a change you can still discard; an untracked file is gone for good."
+        description={`The file is removed from disk. If it is tracked, ${names().module('edith')} shows the deletion as a change you can still discard; an untracked file is gone for good.`}
         confirmLabel="Delete"
         onConfirm={async () => {
           if (deleting) await deletePath(deleting);

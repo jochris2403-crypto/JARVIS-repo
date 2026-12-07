@@ -19,6 +19,7 @@ import { JobOutput } from './job-output';
 import { PromptDialog } from './prompt-dialog';
 import { ItemRow, Section } from './section';
 import { useGitQuery } from './use-git-query';
+import { ActorName } from '@/components/names';
 
 /** Remotes, and the network commands: fetch, pull, push. */
 export function RemotesView() {
@@ -162,7 +163,7 @@ export function RemotesView() {
         )}
         <p className="text-2xs text-fg-subtle">
           Pushing and pulling use the server machine’s own Git credentials (SSH keys or a credential
-          helper). E.D.I.T.H. never asks for or stores passwords.
+          helper). <ActorName id="edith" /> never asks for or stores passwords.
         </p>
       </div>
 

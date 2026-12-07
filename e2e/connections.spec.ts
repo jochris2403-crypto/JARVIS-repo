@@ -7,6 +7,8 @@ async function openNewConnection(page: Page) {
   await page.goto('/overview');
   await expect(page.getByText('Server online')).toBeVisible();
   await page.getByRole('main').getByRole('button', { name: 'New connection' }).click();
+  // The dialog first asks which kind of database.
+  await page.getByRole('button', { name: /^MySQL —/ }).click();
   return page.getByRole('form', { name: 'New connection' });
 }
 
@@ -85,7 +87,9 @@ test.describe('database connectivity', () => {
 
     await page.getByRole('button', { name: `Active connection: ${name}` }).click();
     await page.getByRole('button', { name: `Disconnect from ${name}` }).click();
-    await expect(page.getByRole('heading', { name: 'No active MySQL connection' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'No active database connection' }),
+    ).toBeVisible();
   });
 
   test('explains a wrong password and an unreachable server', async ({ page }) => {
@@ -122,7 +126,7 @@ test.describe('database connectivity', () => {
     await sidebar.getByRole('button', { name: `Actions for ${name}` }).click();
     await page.getByRole('menuitem', { name: 'Delete…' }).click();
     const confirm = page.getByRole('alertdialog');
-    await expect(confirm).toContainText('Nothing on the MySQL server is changed.');
+    await expect(confirm).toContainText('Nothing on the server is changed.');
     await confirm.getByRole('button', { name: 'Delete connection' }).click();
     await expect(sidebar.getByRole('button', { name: `${name} — Not connected` })).toHaveCount(0);
   });

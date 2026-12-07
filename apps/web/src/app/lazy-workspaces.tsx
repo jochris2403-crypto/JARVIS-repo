@@ -3,7 +3,7 @@ import { createElement, lazy, useState, type ComponentType } from 'react';
 
 /*
  * Workspaces are loaded on first use, so heavy dependencies (React Flow and dagre
- * for the Relationship Designer, TanStack Table/Virtual for the grids) are only
+ * for the Holomap, TanStack Table/Virtual for the grids) are only
  * downloaded when a workspace that needs them is opened.
  *
  * A workspace whose chunk has already arrived (see `preloadWorkspace`) renders
@@ -33,33 +33,21 @@ function lazyWorkspace<P extends object>(load: () => Promise<ComponentType<P>>) 
 export const SchemaSummary = lazyWorkspace(() =>
   import('@/features/overview/schema-summary').then((m) => m.SchemaSummary),
 );
-export const QueryBuilder = lazyWorkspace(() =>
-  import('@/features/query/query-builder').then((m) => m.QueryBuilder),
+export const Workshop = lazyWorkspace(() =>
+  import('@/features/query/workshop').then((m) => m.Workshop),
 );
-export const RelationshipDesigner = lazyWorkspace(() =>
-  import('@/features/erd/relationship-designer').then((m) => m.RelationshipDesigner),
+export const Holomap = lazyWorkspace(() =>
+  import('@/features/erd/relationships-workspace').then((m) => m.RelationshipsWorkspace),
 );
-export const SchemaExplorer = lazyWorkspace(() =>
-  import('@/features/schema/schema-explorer').then((m) => m.SchemaExplorer),
-);
-export const DataExplorer = lazyWorkspace(() =>
-  import('@/features/data/data-explorer').then((m) => m.DataExplorer),
-);
-export const StructureWorkspace = lazyWorkspace(() =>
-  import('@/features/structure/structure-workspace').then((m) => m.StructureWorkspace),
-);
-export const ManageWorkspace = lazyWorkspace(() =>
-  import('@/features/manage/manage-workspace').then((m) => m.ManageWorkspace),
+export const Schematics = lazyWorkspace(() =>
+  import('@/features/schema/schematics').then((m) => m.Schematics),
 );
 
 const BY_WORKSPACE: Record<WorkspaceId, { preload: () => Promise<unknown> }> = {
   overview: SchemaSummary,
-  query: QueryBuilder,
-  relationships: RelationshipDesigner,
-  schema: SchemaExplorer,
-  data: DataExplorer,
-  structure: StructureWorkspace,
-  manage: ManageWorkspace,
+  query: Workshop,
+  relationships: Holomap,
+  schema: Schematics,
 };
 
 /**
@@ -77,6 +65,12 @@ export function preloadAllWorkspaces(): Promise<unknown> {
 
 export const EdithWorkspace = lazyWorkspace(() =>
   import('@/features/edith/edith-workspace').then((m) => m.EdithWorkspace),
+);
+export const HomerWorkspace = lazyWorkspace(() =>
+  import('@/features/homer/homer-workspace').then((m) => m.HomerWorkspace),
+);
+export const KarenWorkspace = lazyWorkspace(() =>
+  import('@/features/karen/karen-workspace').then((m) => m.KarenWorkspace),
 );
 export const FridayWorkspace = lazyWorkspace(() =>
   import('@/features/friday/friday-workspace').then((m) => m.FridayWorkspace),

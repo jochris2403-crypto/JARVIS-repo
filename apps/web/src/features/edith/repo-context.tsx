@@ -15,6 +15,8 @@ import {
   ScanEye,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router';
+import { edithViewPath } from '@/app/modules';
 import {
   checkout,
   createBranch,
@@ -60,9 +62,17 @@ export function RepoContext() {
   return (
     <div className="flex min-w-0 shrink items-center gap-1.5">
       <RepoSwitcher />
-      {repo?.available && (
+      {repo?.available && !repo.git && (
+        <Tooltip content="A plain folder: open it in F.R.I.D.A.Y. to edit. E.D.I.T.H. needs a Git repository.">
+          <span className="rounded-md border border-border px-2 py-1 text-2xs text-fg-subtle">
+            No Git
+          </span>
+        </Tooltip>
+      )}
+      {repo?.available && repo.git && (
         <>
           <BranchSwitcher />
+          <RebaseButton />
           <WorktreeSwitcher />
           <StatusButton />
           <SyncButtons />
@@ -89,7 +99,10 @@ function RepoSwitcher() {
         render: (
           <span className="flex min-w-0 flex-col">
             <span className="truncate">{r.name}</span>
-            <span className="truncate font-mono text-2xs font-normal text-fg-subtle">{r.path}</span>
+            <span className="truncate font-mono text-2xs font-normal text-fg-subtle">
+              {r.path}
+              {r.git ? '' : ' · folder, no Git'}
+            </span>
           </span>
         ),
       })),
@@ -147,9 +160,10 @@ function BranchSwitcher() {
   const [newName, setNewName] = useState('');
   const refs = useGitQuery<GitRefs>((t, signal) => fetchRefs(t, signal), [], open);
 
+  const navigate = useNavigate();
+  // Local branches only; remote branches are checked out from the Branches view.
   const items = useMemo<ComboboxItem[]>(() => {
     if (!refs.data) return [];
-    const local = new Set(refs.data.branches.map((b) => b.name));
     return [
       ...refs.data.branches.map((b) => ({
         value: `local:${b.name}`,
@@ -171,14 +185,6 @@ function BranchSwitcher() {
           </span>
         ),
       })),
-      ...refs.data.remoteBranches
-        .filter((b) => !local.has(b.branch))
-        .map((b) => ({
-          value: `remote:${b.name}`,
-          label: b.name,
-          group: 'Remote branches (creates a local tracking branch)',
-          render: <span className="truncate font-mono text-fg-muted">{b.name}</span>,
-        })),
     ];
   }, [refs.data]);
 
@@ -186,7 +192,7 @@ function BranchSwitcher() {
 
   const switchTo = (value: string) => {
     setOpen(false);
-    const [, ref] = /^(?:local|remote):(.*)$/.exec(value) ?? [];
+    const [, ref] = /^local:(.*)$/.exec(value) ?? [];
     if (!ref || ref === status?.branch) return;
     void run((t) => checkout(t, { ref }), { success: `Switched to ${ref}` });
   };
@@ -245,6 +251,17 @@ function BranchSwitcher() {
             Create
           </Button>
         </form>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            navigate(edithViewPath('branches'));
+          }}
+          className="flex w-full items-center gap-2 border-t border-border px-2.5 py-2 text-left text-xs text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:bg-surface-hover focus-visible:outline-none"
+        >
+          <GitBranch className="size-3.5 shrink-0 text-fg-subtle" />
+          Remote branches and tags…
+        </button>
         {status?.branch && (
           <button
             type="button"
@@ -263,45 +280,130 @@ function BranchSwitcher() {
   );
 }
 
+/** `git rebase <branch>` into the current branch: opens the Rebase onto… dialog. */
+function RebaseButton() {
+  const status = useActiveStatus();
+  const blocked = !status?.branch
+    ? 'HEAD is detached: switch to a branch to rebase it'
+    : status.operation
+      ? `Finish or abort the ${status.operation} first`
+      : null;
+  return (
+    <Tooltip
+      content={
+        blocked ?? `Rebase ${status?.branch} onto main, master or any other branch (git rebase)`
+      }
+    >
+      {/* A disabled button gets no pointer events: the span keeps the tooltip working. */}
+      <span className="inline-flex">
+        <Button size="sm" variant="outline" disabled={!!blocked} onClick={() => openRebaseOnto()}>
+          <GitPullRequestArrow /> Rebase
+        </Button>
+      </span>
+    </Tooltip>
+  );
+}
+
 function WorktreeSwitcher() {
   const repo = useEdithStore(selectActiveRepo);
   const selected = useEdithStore((s) =>
     s.activeRepoId ? (s.worktreeByRepo[s.activeRepoId] ?? null) : null,
   );
   const selectWorktree = useEdithStore((s) => s.selectWorktree);
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
   const worktrees = useGitQuery((t) => fetchWorktrees(t));
-  const list = worktrees.data ?? [];
-  if (list.length < 2 || !repo) return null;
-  const current = list.find((w) => w.path === (selected ?? repo.path)) ?? list[0]!;
+  const list = useMemo(() => worktrees.data ?? [], [worktrees.data]);
+  const current = repo
+    ? (list.find((w) => w.path === (selected ?? repo.path)) ?? list[0])
+    : undefined;
+
+  const items = useMemo<ComboboxItem[]>(
+    () =>
+      list.map((w) => {
+        const name = w.main ? 'main worktree' : (w.path.split('/').pop() ?? w.path);
+        const ref = w.bare ? 'bare' : (w.branch ?? `detached at ${shortSha(w.head)}`);
+        return {
+          value: w.path,
+          label: name,
+          keywords: `${w.path} ${w.branch ?? ''}`,
+          group: 'Worktrees',
+          disabled: w.bare || w.prunable,
+          render: (
+            <span className="flex min-w-0 flex-1 items-start gap-2 py-0.5">
+              <FolderTree className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-medium text-fg">{name}</span>
+                  {w.locked && (
+                    <span
+                      className="shrink-0 rounded-sm bg-warning-muted px-1 text-2xs text-warning"
+                      title={w.lockReason ?? 'Locked'}
+                    >
+                      locked
+                    </span>
+                  )}
+                  {w.prunable && (
+                    <span className="shrink-0 rounded-sm bg-danger-muted px-1 text-2xs text-danger">
+                      missing
+                    </span>
+                  )}
+                </span>
+                <span className="flex min-w-0 items-center gap-1 text-2xs text-fg-muted">
+                  <GitBranch className="size-3 shrink-0" />
+                  <span className="truncate font-mono">{ref}</span>
+                </span>
+                <span className="truncate font-mono text-2xs text-fg-subtle" title={w.path}>
+                  {w.path}
+                </span>
+              </span>
+            </span>
+          ),
+        };
+      }),
+    [list],
+  );
+
+  if (list.length < 2 || !repo || !current) return null;
+  const label = current.main ? 'main worktree' : (current.path.split('/').pop() ?? current.path);
   return (
-    <DropdownMenu>
-      <Tooltip content="Working tree: the checkout commands act on">
-        <DropdownMenuTrigger className={triggerClass} aria-label={`Worktree: ${current.path}`}>
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tooltip content="Worktree: the checkout that commands act on">
+        <PopoverTrigger className={triggerClass} aria-label={`Worktree: ${current.path}`}>
           <FolderTree className="size-3.5 shrink-0 text-fg-muted" />
-          <span className="truncate text-fg">
-            {current.main ? 'main tree' : current.path.split('/').pop()}
+          <span className="truncate text-fg">{label}</span>
+          <span className="shrink-0 rounded-sm bg-surface-active px-1 font-mono text-2xs text-fg-subtle">
+            {list.length}
           </span>
           <ChevronDown className="size-3 shrink-0 text-fg-subtle" />
-        </DropdownMenuTrigger>
+        </PopoverTrigger>
       </Tooltip>
-      <DropdownMenuContent align="start" className="w-80">
-        <DropdownMenuLabel>Worktrees</DropdownMenuLabel>
-        {list.map((w) => (
-          <DropdownMenuItem key={w.path} onSelect={() => selectWorktree(w.main ? null : w.path)}>
-            <FolderTree />
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate font-mono">
-                {w.branch ?? `detached ${shortSha(w.head)}`}
-              </span>
-              <span className="truncate text-2xs text-fg-subtle">{w.path}</span>
-            </span>
-            {w.path === current.path && (
-              <span className="ml-auto text-2xs text-accent">Active</span>
-            )}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      <PopoverContent align="start" sideOffset={6} className="w-96 overflow-hidden">
+        <ComboboxList
+          items={items}
+          value={current.path}
+          label="Worktrees"
+          searchPlaceholder="Switch worktree…"
+          emptyText="No matching worktree"
+          onSelect={(path) => {
+            setOpen(false);
+            const target = list.find((w) => w.path === path);
+            if (target) selectWorktree(target.main ? null : target.path);
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            void navigate(edithViewPath('worktrees'));
+          }}
+          className="flex w-full items-center gap-2 border-t border-border px-2.5 py-2 text-left text-xs text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:bg-surface-hover focus-visible:outline-none"
+        >
+          <Plus className="size-3.5 shrink-0 text-fg-subtle" />
+          Add or manage worktrees…
+        </button>
+      </PopoverContent>
+    </Popover>
   );
 }
 

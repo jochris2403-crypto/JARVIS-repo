@@ -5,13 +5,11 @@ import { useNavigate } from 'react-router';
 import { workspacePath } from '@/app/paths';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { addTable, findTable } from '@/features/query/model';
+import { findTable } from '@/features/query/model';
 import { formatCount } from '@/lib/utils';
-import { useConnectionStore } from '@/stores/connection-store';
 import { useErdStore } from '@/stores/erd-store';
-import { useQueryStore } from '@/stores/query-store';
-import { useSqlStore } from '@/stores/sql-store';
-import { joinOrder, type ErdGraph, type ErdRelationship } from './graph';
+import { addTablesToQuery } from './add-to-query';
+import type { ErdGraph, ErdRelationship } from './graph';
 
 const CARDINALITY_TEXT: Record<ErdRelationship['cardinality'], string> = {
   'many-to-one': 'many-to-one',
@@ -34,15 +32,7 @@ export function DetailsPanel({ schema, graph, onSelect }: DetailsPanelProps) {
 
   /** Adds the selected tables to the query draft in an order the builder can join. */
   const addToQuery = () => {
-    const { activeId } = useConnectionStore.getState();
-    const query = useQueryStore.getState();
-    query.ensureContext(`${activeId}:${schema.database}`);
-    const present = new Set(useQueryStore.getState().builder.tables.map((t) => t.table));
-    const additions = joinOrder(graph.relationships, selected).filter((name) => !present.has(name));
-    query.update((builder) =>
-      additions.reduce((state, name) => addTable(state, schema, name), builder),
-    );
-    useSqlStore.getState().setMode('visual');
+    addTablesToQuery(schema, graph.relationships, selected);
     void navigate(workspacePath('query'));
   };
 
